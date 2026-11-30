@@ -17,12 +17,20 @@ async function api(method, path, body) {
   if (adminToken()) headers.authorization = `Bearer ${adminToken()}`;
   const res = await fetch(`/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
+  if (data && data.offline) offlineSince = data.cachedAt || offlineSince;
+  else if (method === 'GET' && res.ok) offlineSince = null;
   if (res.status === 401 && path.startsWith('/admin') && path !== '/admin/login') {
     store.del('adminToken');
   }
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
+
+// Offline support. Registered late so it never delays first paint.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+let offlineSince = null;  // set when a response came from the cache instead of the network
 
 let toastTimer;
 function toast(msg, ms = 2600) {
@@ -55,7 +63,7 @@ function fmtTee(iso) {
 }
 // Manager colors: assigned automatically by the manager's position in the draft's manager list.
 const PALETTE = [
-  ['#2563eb', '#fff'], ['#dc2626', '#fff'], ['#16a34a', '#fff'], ['#9333ea', '#fff'], ['#ea580c', '#fff'], ['#0891b2', '#fff'],
+  ['#2563eb', '#fff'], ['#dc2626', '#fff'], ['#12883e', '#fff'], ['#9333ea', '#fff'], ['#cd4d0b', '#fff'], ['#07819e', '#fff'],
   ['#db2777', '#fff'], ['#ca8a04', '#1a1400'], ['#4f46e5', '#fff'], ['#65a30d', '#101a00'], ['#0f766e', '#fff'], ['#78716c', '#fff'],
 ];
 function mgrColor(draft, managerId) {
@@ -109,22 +117,48 @@ async function loadIndex() {
 }
 $('#draftPicker').onchange = (e) => { if (e.target.value) location.hash = `#/d/${e.target.value}`; };
 
+// Phone navigation lives in a bottom bar: four destinations plus More.
+const NAV_ICON = {
+  draft: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+  leaderboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 20V11M12 20V5M17 20v-6"/><path d="M4 20h16"/></svg>',
+  cut: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 15h16"/><path d="M6 10.5l4-4 4 3 4-5"/><circle cx="18" cy="19" r="1.4"/></svg>',
+  field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
+};
+const MORE_VIEWS = ['rules', 'history', 'admin', 'sidebet'];
+
 function setTabs(draft, active) {
   const t = $('#tabs');
   const links = [];
   if (draft) {
     const base = `#/d/${draft.id}`;
-    links.push(['draft', `${base}/draft`, 'Draft Room']);
-    links.push(['leaderboard', `${base}/leaderboard`, 'Leaderboard']);
+    links.push(['draft', `${base}/draft`, 'Draft']);
+    links.push(['leaderboard', `${base}/leaderboard`, 'Standings']);
     links.push(['cut', `${base}/cut`, 'Cut']);
     links.push(['field', `${base}/field`, 'Field']);
-    links.push(['sidebet', `${base}/sidebet`, 'Side Bet']);
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
   links.push(['history', '#/history', 'Past Winners']);
-  links.push(['admin', '#/admin', isAdmin() ? 'Admin' : 'Admin']);
+  links.push(['admin', '#/admin', 'Admin']);
   t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === active ? 'active' : ''}">${label}</a>`).join('');
   if (draft) $('#draftPicker').value = draft.id;
+  drawBottomNav(draft, active);
+}
+
+function drawBottomNav(draft, active) {
+  const nav = $('#bottomnav');
+  if (!draft) { nav.innerHTML = ''; return; }
+  const base = `#/d/${draft.id}`;
+  const items = [
+    ['draft', `${base}/draft`, 'Draft'],
+    ['leaderboard', `${base}/leaderboard`, 'Standings'],
+    ['cut', `${base}/cut`, 'Cut'],
+    ['field', `${base}/field`, 'Field'],
+  ];
+  nav.innerHTML = items.map(([k, href, label]) =>
+    `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
+    `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
+  $('#moreTab').onclick = (e) => { e.preventDefault(); showMore(draft); };
 }
 
 async function route() {
@@ -150,12 +184,12 @@ async function route() {
       const [draft] = await Promise.all([api('GET', `/draft/${parts[1]}`), loadIndex()]);
       let view = parts[2];
       if (!view) view = draft.status === 'setup' || draft.status === 'drafting' ? 'draft' : 'leaderboard';
-      setTabs(draft, view);
+      setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
       if (view === 'draft') return renderDraftRoom(draft);
       if (view === 'leaderboard') return renderLeaderboard(draft);
       if (view === 'cut') return renderCut(draft);
       if (view === 'field') return renderField(draft);
-      if (view === 'sidebet') return renderSideBet(draft);
+      if (view === 'sidebet') return go(`#/d/${draft.id}/leaderboard`, true);
       if (view === 'rules') return renderRules(draft);
     }
     app.innerHTML = '<div class="card pad">Page not found. <a href="#/">Go home</a></div>';
@@ -182,9 +216,25 @@ function renderEmpty() {
 }
 
 // ---------- draft room ----------
+// Who you are is remembered per person, not per tournament: log in once and the next major
+// recognises you by name. The per-tournament key from older versions still works and is migrated.
+const personSlug = (name) => String(name || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 function me(draft) {
-  const s = store.get(`me:${draft.id}`);
-  return s && draft.managers.some((m) => m.id === s.managerId) ? s : null;
+  const old = store.get(`me:${draft.id}`);
+  if (old && draft.managers.some((m) => m.id === old.managerId)) {
+    const m = draft.managers.find((x) => x.id === old.managerId);
+    rememberMe(m.name, old.pin);
+    return { ...old, name: m.name };
+  }
+  const saved = store.get('me');
+  if (!saved?.name) return null;
+  const m = draft.managers.find((x) => personSlug(x.name) === personSlug(saved.name));
+  return m ? { managerId: m.id, pin: saved.pin, name: m.name } : null;
+}
+const rememberMe = (name, pin) => store.set('me', { name, pin });
+function forgetMe(draftId) {
+  store.del('me');
+  if (draftId) store.del(`me:${draftId}`);
 }
 const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || '?';
 
@@ -283,7 +333,7 @@ function renderDraftRoom(draft) {
     $('#whoami').innerHTML = m
       ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><button class="btn sm" id="chPin">Change PIN</button><button class="btn sm" id="notMe">Switch</button>`
       : `<button class="btn primary" id="iAm">Manager Login</button>`;
-    if ($('#notMe')) $('#notMe').onclick = () => { store.del(`me:${state.id}`); watch = null; watchFor = null; drawAll(); };
+    if ($('#notMe')) $('#notMe').onclick = () => { forgetMe(state.id); watch = null; watchFor = null; drawAll(); };
     if ($('#chPin')) $('#chPin').onclick = () => changePin(state, m);
     if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(drawAll);
   }
@@ -391,7 +441,7 @@ function renderDraftRoom(draft) {
     }
     $('#board').innerHTML = html + '</tbody></table>';
   }
-  function drawAll() { drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
+  function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
 
   async function pick(key) {
     const g = state.field.find((x) => x.key === key);
@@ -444,7 +494,8 @@ async function identify(draft) {
         err.hidden = false;
         return;
       }
-      store.set(`me:${draft.id}`, { managerId, pin });
+      rememberMe(draft.managers.find((x) => x.id === managerId).name, pin);
+      store.del(`me:${draft.id}`);
       m.close();
       resolve(true);
     };
@@ -479,14 +530,12 @@ function changePin(draft, who) {
     try {
       await api('POST', `/draft/${draft.id}/change-pin`, { managerId: who.managerId, pin: cur, newPin: n1 });
     } catch (err) { return showErr(err.message); }
-    // Update saved logins in this browser: this tournament, plus any other that used the old PIN.
-    store.set(`me:${draft.id}`, { managerId: who.managerId, pin: n1 });
+    // The saved login is per person, so one update covers every tournament on this device.
+    rememberMe(who.name || mgrName(draft, who.managerId), n1);
     try {
-      for (let i = 0; i < localStorage.length; i++) {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
         const k = localStorage.key(i);
-        if (!k.startsWith('me:') || k === `me:${draft.id}`) continue;
-        const v = store.get(k);
-        if (v && (v.pin || '') === (who.pin || '')) store.set(k, { ...v, pin: n1 });
+        if (k && k.startsWith('me:')) localStorage.removeItem(k);
       }
     } catch {}
     m.close();
@@ -519,8 +568,9 @@ function golferRow(g, extraCls = '') {
 function renderLeaderboard(draft) {
   app.innerHTML = `<div class="hero"><div><h1>${esc(draft.name)}</h1><div class="meta" id="lbMeta"></div></div>
     <div class="row">${isAdmin() && draft.status !== 'final' ? '<button class="btn sm" id="refresh">Refresh</button>' : ''}</div></div>
-    <div id="lbErr"></div><div id="lb" class="loading">Loading scores...</div>`;
+    <div id="lbErr"></div><div id="lb">${skeleton(7)}</div>`;
   const draw = async (force) => {
+    if (!$('#lb')) return;
     const [lb, cut] = await Promise.all([
       api('GET', `/draft/${draft.id}/scores${force ? '?refresh=1' : ''}`),
       api('GET', `/draft/${draft.id}/cut`).catch(() => null),
@@ -531,9 +581,12 @@ function renderLeaderboard(draft) {
       ${lb.event?.par ? `<span class="pill">Par ${lb.event.par}</span>` : ''}
       <span class="pill">Best ${lb.settings.counting} of ${lb.settings.starters} count</span>
       ${lb.fetchedAt ? `<span class="tiny muted">Updated ${new Date(lb.fetchedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>` : ''}`;
-    $('#lbErr').innerHTML = lb.error ? `<div class="notice bad" style="margin-bottom:12px">${esc(lb.error)}</div>` : '';
+    const stale = lb.offline || offlineSince;
+    $('#lbErr').innerHTML = (lb.error ? `<div class="notice bad" style="margin-bottom:12px">${esc(lb.error)}</div>` : '')
+      + (stale ? `<div class="offline">No connection. Showing the scores from <b>${esc(fmtAgo(lb.cachedAt || offlineSince))}</b>.</div>` : '');
     if (!draft.picks.length) { $('#lb').outerHTML = '<div id="lb" class="card pad muted">No picks yet. Scores show up here after the draft.</div>'; return; }
     const started = lb.final || (state && state !== 'pre');
+    const mine = me(draft)?.managerId || null;
     // Win chance columns appear once there's enough golf to simulate, and drop off when it's over.
     const wp = !lb.final && lb.winProb?.available ? lb.winProb : null;
     const bestWin = wp ? Math.max(...Object.values(wp.teams).map((x) => x.win)) : 0;
@@ -544,8 +597,8 @@ function renderLeaderboard(draft) {
     };
     const standings = `<div class="card"><div class="table-wrap"><table class="standings ${wp ? 'has-wp' : ''}">
       <thead><tr><th>Pos</th><th>Manager</th><th class="num">To par</th>${wp ? `<th class="num">Win chance</th><th class="num hide-sm">Top ${wp.paid}</th>` : ''}<th class="num ${wp ? 'hide-sm' : ''}">Strokes</th><th class="num hide-sm">Pick</th></tr></thead><tbody>
-      ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrDot(draft, t.managerId)}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
-        <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
+      ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrDot(draft, t.managerId)}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
+        <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num strokes ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
       </tbody></table></div>
       ${wp ? `<p class="wp-note">Win chance: the rest of the tournament played out ${wp.sims.toLocaleString()} times from live scores, including who misses the cut and takes ${lb.settings.penalty}s.<span class="hide-sm"> Top ${wp.paid} is the chance of finishing in the money.</span> Every golfer is treated as equally good from here, so it sharpens as the week goes on.</p>` : ''}</div>
 `;
@@ -556,14 +609,30 @@ function renderLeaderboard(draft) {
           <div class="cutlines compact">${cutlineCards(cut.lines)}</div>
           <a href="#/d/${draft.id}/cut" class="tiny">Full projection</a></section>`
       : '';
-    const cards = lb.teams.map((t) => `<article class="card team" id="team-${esc(t.managerId)}">
+    // Side bet lives here now rather than in a tab of its own.
+    const sb = (lb.sideBet || []).filter((x) => x.golfers.length);
+    const sideBet = sb.length ? `<section class="card">
+      <div class="pad" style="padding-bottom:6px"><h2 style="margin:0">Side bet</h2>
+        <p class="tiny muted" style="margin:4px 0 0">Best single backup golfer. Ties go to the better second backup.${draft.sideBet?.payout ? ` Payout ${esc(draft.sideBet.payout)}.` : ''}</p>
+        ${lb.final && lb.sideBetWinner ? `<p class="tiny" style="margin:6px 0 0"><b>Winner: ${esc(lb.sideBetWinner)}</b></p>` : lb.sideBetTie ? '<p class="tiny muted" style="margin:6px 0 0">Tied at the top. The admin picks the winner at finalize.</p>' : ''}</div>
+      <div class="table-wrap"><table class="standings sb"><thead><tr><th>Pos</th><th>Manager</th><th>Best backup</th><th class="num">Score</th><th class="hide-sm">Next backup</th></tr></thead><tbody>
+      ${sb.map((x) => `<tr class="${x.rank === 1 ? 'first' : ''} ${x.managerId === mine ? 'mine' : ''}">
+        <td class="rank">${x.rank}</td><td class="mgr">${mgrDot(draft, x.managerId)}${esc(x.manager)}</td>
+        <td class="g">${esc(x.golfers[0]?.name || '')}${x.golfers[0] && x.golfers[0].status !== 'active' ? ` <span class="badge out">${esc(x.golfers[0].status.toUpperCase())}</span>` : ''}</td>
+        <td class="num score ${parCls(x.golfers[0]?.teamToPar)}">${esc(fmtPar(x.golfers[0]?.teamToPar))}</td>
+        <td class="hide-sm muted">${x.golfers[1] ? `${esc(x.golfers[1].name)}, ${esc(fmtPar(x.golfers[1].teamToPar))}` : ''}</td></tr>`).join('')}
+      </tbody></table></div></section>` : '';
+
+    // Your own team first, then everyone else in rank order.
+    const ordered = mine ? [...lb.teams].sort((a, b) => (b.managerId === mine) - (a.managerId === mine)) : lb.teams;
+    const cards = ordered.map((t) => `<article class="card team ${t.managerId === mine ? 'mine' : ''}" id="team-${esc(t.managerId)}">
       <div class="team-head"><div class="row" style="gap:10px"><span class="rk">${t.rank}</span><div><h3 style="margin:0">${mgrDot(draft, t.managerId)}${esc(t.manager)}</h3><div class="tiny muted">${t.strokes ? `${t.strokes} strokes · ` : ''}${t.strokesComplete ? 'Final' : `${t.lineup.filter((g) => g.status === 'active').length} of ${t.lineup.length} still playing`}${t.replaced.length ? ` · ${t.replaced.map((r) => `${esc(r.name)} WD before start`).join(', ')}` : ''}</div></div></div>
       <div class="tot ${parCls(t.toPar)}">${esc(t.toParDisplay)}</div></div>
       <div class="table-wrap"><table><thead><tr><th class="hide-sm">Pos</th><th>Golfer</th><th class="c">Score</th><th class="c hide-sm">Today</th><th class="c">Thru</th><th class="c hide-sm">R1</th><th class="c hide-sm">R2</th><th class="c hide-sm">R3</th><th class="c hide-sm">R4</th><th class="num">Tot</th></tr></thead>
       <tbody>${t.lineup.map((g) => golferRow(g, g.counting ? '' : 'dim')).join('')}
       ${t.bench.filter((b) => !b.usedAsSub).map((g) => golferRow({ ...g, pos: `R${g.round}` }, 'bench-row')).join('')}</tbody></table></div>
     </article>`).join('');
-    $('#lb').outerHTML = `<div id="lb">${standings}${cutStrip}<div class="legend tiny">
+    $('#lb').outerHTML = `<div id="lb">${standings}${cutStrip}${sideBet}<div class="legend tiny">
       <span><i class="sw sw-dim"></i>Faded row: doesn't count toward the team score</span>
       <span><i class="sw sw-bench"></i>Gray row: unused backup</span>
       <span><i class="sw sw-pen">&ndash;</i>Missed round: counts as ${lb.settings.penalty} shots</span>
@@ -596,7 +665,7 @@ async function showScorecard(draft, key, name, g) {
   const head = `<div class="sc-head"><div><h3 style="margin:0">${esc(name)}</h3>
     <div class="tiny muted">${g ? [g.pos && `Pos ${esc(g.pos)}`, g.status !== 'active' ? esc(g.status.toUpperCase()) : `${esc(fmtPar(g.teamToPar))} total`, g.thru && g.status === 'active' ? `Thru ${esc(g.thru)}` : ''].filter(Boolean).join(' · ') : ''}</div>${g?.subFor ? `<div class="tiny" style="margin-top:4px"><span class="badge">SUB</span> Subbed in for ${esc(g.subFor)}</div>` : ''}</div>
     <button class="btn sm" value="close" id="scClose">Close</button></div>`;
-  m.innerHTML = `${head}<div class="loading" style="padding:30px 0">Loading scorecard...</div>`;
+  m.innerHTML = `${head}${skeleton(4)}`;
   if (!m.open) m.showModal();
   $('#scClose').onclick = () => m.close();
   let data;
@@ -658,6 +727,60 @@ function showTiebreak(lb, managerId) {
   $('button', m).onclick = () => m.close();
   m.onclick = (e) => { if (e.target === m) m.close(); };
 }
+// ---------- More sheet ----------
+const SHEET_ICON = {
+  sidebet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3.5l2.5 5.2 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8z"/></svg>',
+  rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
+  winners: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5.5H5.5A2.5 2.5 0 0 0 8 10M16 5.5h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 13v3M9 20h6M10.5 16h3l.5 4h-4z"/></svg>',
+  admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M4.9 7.8l1.7 1M17.4 15.2l1.7 1M4.9 16.2l1.7-1M17.4 8.8l1.7-1"/></svg>',
+  theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 0 0 15z" fill="currentColor" stroke="none"/></svg>',
+  login: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>',
+};
+
+function showMore(draft) {
+  const m = $('#sheet');
+  const who = me(draft);
+  const base = `#/d/${draft.id}`;
+  const theme = document.documentElement.dataset.theme || 'golf';
+  const [bg] = who ? mgrColor(draft, who.managerId) : ['#888'];
+  m.innerHTML = `<div class="grabber"></div>
+    ${who
+      ? `<div class="me-row"><span class="me-av" style="background:${bg}">${esc(who.name.slice(0, 1).toUpperCase())}</span>
+          <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Signed in on this device</div></div>
+          <button class="btn sm" id="sheetSwitch" style="margin-left:auto">Switch</button></div>`
+      : `<button class="srow" id="sheetLogin"><span class="ic">${SHEET_ICON.login}</span>Manager login<span class="chev">&rsaquo;</span></button>`}
+    <h4>Tournament</h4>
+    <a class="srow" href="${base}/sidebet"><span class="ic">${SHEET_ICON.sidebet}</span>Side bet<span class="chev">&rsaquo;</span></a>
+    <a class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
+    <a class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
+    <h4>Settings</h4>
+    <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
+      <span class="seg2"><button data-theme-set="golf" class="${theme === 'golf' ? 'on' : ''}">Golf</button><button data-theme-set="arena" class="${theme === 'arena' ? 'on' : ''}">Arena</button></span></div>
+    <a class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>`;
+  m.showModal();
+  // A link inside a dialog needs the dialog closed first, or the page changes behind it.
+  $$('a.srow', m).forEach((a) => (a.onclick = () => m.close()));
+  $$('[data-theme-set]', m).forEach((b) => (b.onclick = () => {
+    applyTheme(b.dataset.themeSet);
+    $$('[data-theme-set]', m).forEach((x) => x.classList.toggle('on', x === b));
+  }));
+  if ($('#sheetSwitch')) $('#sheetSwitch').onclick = () => { forgetMe(draft.id); m.close(); route(); };
+  if ($('#sheetLogin')) $('#sheetLogin').onclick = () => { m.close(); identify(draft).then(() => route()); };
+  m.onclick = (e) => { if (e.target === m) m.close(); };
+}
+
+function fmtAgo(iso) {
+  if (!iso) return 'earlier';
+  const mins = Math.round((Date.now() - new Date(iso)) / 60000);
+  if (mins < 1) return 'a moment ago';
+  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'} ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hour${hrs === 1 ? '' : 's'} ago`;
+  return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+}
+const skeleton = (rows = 6) => `<div class="card"><div class="sk-wrap">${Array.from({ length: rows }, (_, i) =>
+  `<div class="sk" style="width:${[92, 78, 85, 70, 88, 64, 80, 74][i % 8]}%"></div>`).join('')}</div></div>`;
+
 const ordinal = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
 
 const pctTxt = (p) => (p > 0 && p < 0.005 ? '<1%' : `${Math.round(p * 100)}%`);
@@ -672,8 +795,9 @@ function cutlineCards(lines) {
 }
 
 function renderCut(draft) {
-  app.innerHTML = `<div class="hero"><div><h1>Projected Cut</h1><div class="meta" id="cMeta"></div></div></div><div id="cutBody" class="loading">Working out the cut...</div>`;
+  app.innerHTML = `<div class="hero"><div><h1>Projected Cut</h1><div class="meta" id="cMeta"></div></div></div><div id="cutBody">${skeleton(5)}</div>`;
   const draw = async () => {
+    if (!$('#cutBody')) return;
     const c = await api('GET', `/draft/${draft.id}/cut`);
     const rule = c.rule || draft.settings.cut || { top: 65, ties: true };
     $('#cMeta').innerHTML = `<span class="pill ${c.final ? '' : 'live'}">${c.final ? 'Cut is final' : 'Projected'}</span>
@@ -736,7 +860,7 @@ function renderField(draft) {
       <input id="fSearch" type="search" placeholder="Search golfers" autocomplete="off" style="min-width:0;width:220px;max-width:100%" /></div>
     <div class="chips" id="fChips"></div>
     <div id="fErr"></div>
-    <div class="card"><div class="table-wrap" id="fTable"><div class="loading">Loading field...</div></div></div>
+    <div class="card"><div class="table-wrap" id="fTable">${skeleton(8)}</div></div>
     <p class="tiny muted" style="margin:10px 2px">Colored rows are drafted golfers. <b>BU</b> = backup pick (rounds ${draft.settings.starters + 1}+). <b>SUB</b> = backup who replaced a withdrawal and is counting. Tap a golfer for their scorecard.</p>`;
   $('#fSearch').oninput = (e) => { search = e.target.value.toLowerCase(); drawTable(); };
 
@@ -799,6 +923,7 @@ function renderField(draft) {
   }
 
   const load = async () => {
+    if (!$('#fTable')) return;
     data = await api('GET', `/draft/${draft.id}/field`);
     const st = data.event?.state;
     $('#fMeta').innerHTML = `<span class="pill ${st === 'in' ? 'live' : ''}">${st === 'in' ? 'Live' : st === 'post' ? 'Round complete' : 'Not started'}</span>
@@ -810,28 +935,6 @@ function renderField(draft) {
   };
   guard(load);
   if (draft.status !== 'final') every(() => load().catch(() => {}), 60_000);
-}
-
-function renderSideBet(draft) {
-  app.innerHTML = `<div class="hero"><div><h1>Side Bet</h1><div class="meta">
-    <span class="pill">Best single backup golfer wins</span>
-    ${draft.sideBet?.entry ? `<span class="pill">Entry ${esc(draft.sideBet.entry)}</span>` : ''}
-    ${draft.sideBet?.payout ? `<span class="pill good">Payout ${esc(draft.sideBet.payout)}</span>` : ''}</div></div></div>
-    <div id="sb" class="loading">Loading...</div>`;
-  const draw = async () => {
-    const lb = await api('GET', `/draft/${draft.id}/scores`);
-    if (!lb.sideBet.length) { $('#sb').outerHTML = '<div id="sb" class="card pad muted">No backup picks yet.</div>'; return; }
-    const winner = lb.final && lb.sideBetWinner;
-    $('#sb').outerHTML = `<div id="sb" class="stack">
-      ${winner ? `<div class="notice">Side bet winner: <b>${esc(winner)}</b></div>` : lb.sideBetTie ? '<div class="notice">Tied at the top. The admin picks the winner when the tournament is finalized.</div>' : ''}
-      <div class="card"><div class="table-wrap"><table class="standings"><thead><tr><th>Pos</th><th>Manager</th><th>Best backup</th><th class="num">Score</th><th>Other backup</th><th class="num">Score</th></tr></thead><tbody>
-      ${lb.sideBet.map((s) => `<tr class="${s.rank === 1 ? 'first' : ''}"><td class="rank">${s.rank}</td><td class="mgr">${esc(s.manager)}</td>
-        <td>${esc(s.golfers[0]?.name)}${s.golfers[0]?.status !== 'active' ? ` <span class="badge out">${esc(s.golfers[0]?.status.toUpperCase())}</span>` : ''}</td><td class="num score ${parCls(s.golfers[0]?.teamToPar)}">${fmtPar(s.golfers[0]?.teamToPar)}</td>
-        <td>${esc(s.golfers[1]?.name || '')}${s.golfers[1] && s.golfers[1].status !== 'active' ? ` <span class="badge out">${esc(s.golfers[1].status.toUpperCase())}</span>` : ''}</td><td class="num ${parCls(s.golfers[1]?.teamToPar)}">${s.golfers[1] ? fmtPar(s.golfers[1].teamToPar) : ''}</td></tr>`).join('')}
-      </tbody></table></div></div><p class="tiny muted">Ties go to the manager with the better second backup.</p></div>`;
-  };
-  guard(draw);
-  if (draft.status !== 'final') every(() => draw().catch(() => {}), 60_000);
 }
 
 function renderRules(draft) {
