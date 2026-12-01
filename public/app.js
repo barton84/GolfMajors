@@ -26,9 +26,46 @@ async function api(method, path, body) {
   return data;
 }
 
-// Offline support. Registered late so it never delays first paint.
+// Offline support, and telling people when a new version has landed. Registered late so it never
+// delays first paint. A page left open for days would otherwise keep running old code.
+let wantReload = false;
+function showUpdateBar(reg) {
+  if (document.getElementById('updBar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updBar';
+  bar.className = 'updbar';
+  bar.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg>
+    <span>A new version is ready</span>
+    <button type="button" class="btn sm primary" id="updGo">Reload</button>
+    <button type="button" class="updx" id="updX" aria-label="Not now">&times;</button>`;
+  document.body.appendChild(bar);
+  requestAnimationFrame(() => bar.classList.add('in'));
+  document.getElementById('updX').onclick = () => bar.remove();
+  document.getElementById('updGo').onclick = () => {
+    wantReload = true;
+    document.getElementById('updGo').textContent = 'Reloading...';
+    if (reg?.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+    else location.reload();
+  };
+}
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  window.addEventListener('load', async () => {
+    try {
+      const reg = await navigator.serviceWorker.register('/sw.js');
+      // A worker that has finished installing while an older one is in charge means a new
+      // version is sitting there ready. Without a controller this is the very first visit.
+      const watch = (w) => w && w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdateBar(reg);
+      });
+      if (reg.waiting && navigator.serviceWorker.controller) showUpdateBar(reg);
+      watch(reg.installing);
+      reg.addEventListener('updatefound', () => watch(reg.installing));
+      const check = () => { if (!document.hidden) reg.update().catch(() => {}); };
+      setInterval(check, 15 * 60_000);
+      document.addEventListener('visibilitychange', check);
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (wantReload) location.reload(); });
+    } catch {}
+  });
 }
 let offlineSince = null;  // set when a response came from the cache instead of the network
 
@@ -724,14 +761,32 @@ function renderLeaderboard(draft) {
       <tbody>${t.lineup.map((g) => golferRow(g, g.counting ? '' : 'dim')).join('')}
       ${t.bench.filter((b) => !b.usedAsSub).map((g) => golferRow({ ...g, pos: `R${g.round}` }, 'bench-row')).join('')}</tbody></table></div>
     </article>`).join('');
-    // The key explains the team cards, so it sits under them rather than between them and the
-    // standings, where it split the page in two.
-    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}<div class="teams">${cards}</div>
-      <div class="legend tiny">
+    // The key explains the team cards, so it goes last. It sits inside the same grid as the
+    // cards, which on a wide screen tucks it into the gap beside the final card instead of
+    // leaving a full width bar stranded underneath.
+    const legend = `<div class="legend tiny">
       <span><i class="sw sw-dim"></i>Faded row: doesn't count toward the team score</span>
       <span><i class="sw sw-bench"></i>Gray row: unused backup</span>
       <span><i class="sw sw-pen">&ndash;</i>Missed round: counts as ${lb.settings.penalty} shots</span>
-    </div></div>`;
+    </div>`;
+    // Phones hide the round by round columns for room. This says so, once, and only while the
+    // phone is upright: rotating makes it disappear, which is the proof it worked.
+    const tip = store.get('rotTip') === 'done' ? '' : `<div class="rotate-hint" id="rotTip">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="ph"><rect x="9.1" y="6.2" width="5.8" height="11.6" rx="1.4"/><path d="M11.3 8h1.4"/><path d="M11.4 16.1h1.2"/></g>
+        <path d="M9.9 3.1a9.4 9.4 0 0 1 10.8 5.6"/><path d="M12.6 1.4 9.3 3.2l2.2 3"/>
+        <path d="M14.1 20.9a9.4 9.4 0 0 1-10.8-5.6"/><path d="M11.4 22.6l3.3-1.8-2.2-3"/></svg>
+      <span>Rotate your phone for round scores</span>
+      <button type="button" aria-label="Got it">&times;</button></div>`;
+    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}${tip}<div class="teams">${cards}${legend}</div></div>`;
+    if ($('#rotTip')) {
+      const done = () => { store.set('rotTip', 'done'); $('#rotTip')?.remove(); };
+      $('#rotTip button').onclick = done;
+      // Turning the phone counts as having learned it, so it never comes back.
+      const land = window.matchMedia('(orientation: landscape)');
+      if (land.matches) done();
+      else land.addEventListener('change', (e) => e.matches && done(), { once: true });
+    }
     if ($('#sbCard')) $('#sbCard').ontoggle = () => store.set('sbOpen', $('#sbCard').open);
     $$('#lb .tb-chip').forEach((b) => (b.onclick = () => showTiebreak(lb, b.dataset.tb)));
     $$('#lb .g-link').forEach((b) => (b.onclick = () => {

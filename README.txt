@@ -1,7 +1,7 @@
-Update 31: auto draft, notifications, account page, usage page, draft order
+Update 35: auto draft, notifications, account page, usage page, draft order
            record, who is in the draft room, pause button, no-cut events
 
-This replaces updates 25 through 30. It is everything that has changed since
+This replaces updates 25 through 34. It is everything that has changed since
 what is live on the site right now, so upload this one and ignore the earlier
 zips whether or not you got to them.
 
@@ -225,7 +225,54 @@ It starts counting the day you deploy it, so expect it to say "never" for
 everybody at first and fill in as people open the app.
 
 
-10. LOADING PLACEHOLDERS
+10. ROTATE YOUR PHONE
+
+Phones hide the round by round columns on Standings for room, and there was
+nothing telling anyone those columns exist. A hint now sits above the team
+cards: a tilted phone with a curved arrow on each side, and "Rotate your phone
+for round scores".
+
+It behaves itself:
+  - Only on a phone, and only while the phone is upright. Turning the phone
+    makes it disappear, which is the proof that it worked.
+  - The phone in the icon travels the path the two arrows describe, three times,
+    then stops rather than wiggling forever.
+  - There is an x to dismiss it, and turning the phone also counts as having
+    learned it, so it never comes back either way.
+  - It stays still for anyone who has asked their phone to reduce motion.
+
+
+11. "A NEW VERSION IS READY"
+
+Until now nothing told anyone to reload after you uploaded a new version. The
+app always asks the network for its code first, so anyone who fully closes it
+and opens it again gets the new version. The gap was a page left open, which on
+a home screen app can sit there for days running old code.
+
+A small card now slides up from the bottom: "A new version is ready", a Reload
+button, and an x for not now. On a phone it sits above the tab bar, so it never
+covers the navigation, and it never blocks the page. Someone on the clock can
+ignore it and keep drafting.
+
+Underneath, the new version downloads quietly and then waits. It does not take
+over on its own. That matters during a draft: nobody gets the app swapped out
+from under them between tapping a golfer and confirming. It swaps only when
+they tap Reload, and the page comes back where they were.
+
+The app looks for a new version every fifteen minutes while it is open, and
+again whenever someone switches back to it, so a phone left on a counter finds
+out within a few minutes of your deploy.
+
+Two things worth knowing:
+  - The very first deploy after this one will not show the bar, because the
+    copy already on people's phones does not have this code yet. From the deploy
+    after that onwards it works.
+  - It keys off a version marker in public/sw.js, which I bump on every release.
+    Nothing changes in your upload routine, it is just why that file is in
+    almost every zip.
+
+
+12. LOADING PLACEHOLDERS
 
 Tapping a tab now lights up that tab straight away and shows grey placeholder
 bars in the shape of the page that is coming. Before this the old page sat
@@ -236,7 +283,7 @@ quick hop between tabs does not flash grey at you. The tournament name stays on
 screen rather than being replaced by a grey bar.
 
 
-11. SMALL FIXES
+13. SMALL FIXES
 
   - The draft page no longer throws a console error if its background refresh
     lands after you have already navigated away.
@@ -252,7 +299,9 @@ screen rather than being replaced by a grey bar.
     theme you can tell a ticked one from an empty one at a glance.
   - The colour key on Standings moved below the team cards instead of sitting
     between them and the table. It explains the team cards, so it reads better
-    under them.
+    under them. On a wide screen it now sits in the same grid as the cards, so
+    it lines up with them and tucks into the gap beside the last one rather
+    than stretching across the page on its own.
 
 
 TESTS

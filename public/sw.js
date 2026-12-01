@@ -21,7 +21,8 @@ self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(SHELL);
     await Promise.allSettled(SHELL_FILES.map((f) => c.add(new Request(f, { cache: 'reload' }))));
-    await self.skipWaiting();
+    // No skipWaiting: a new version waits until the page offers it and the person says yes,
+    // so nobody has the app swapped out from under them mid-pick.
   })());
 });
 
@@ -119,3 +120,6 @@ self.addEventListener('notificationclick', (e) => {
     await self.clients.openWindow(url);
   })());
 });
+
+// The page asks for the new version to take over once the person taps Reload.
+self.addEventListener('message', (e) => { if (e.data?.type === 'SKIP_WAITING') self.skipWaiting(); });
