@@ -4,10 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "node dev/server.mjs",
-    "test": "node --test test/scoring.test.mjs test/dk.test.mjs"
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@netlify/blobs": "^11.1.0"
+    "@netlify/blobs": "^11.1.0",
+    "web-push": "^4.0.0"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  }
 }

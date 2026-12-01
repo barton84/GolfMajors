@@ -1,0 +1,190 @@
+Update 28: auto draft, notifications, account page, draft order record,
+           events with no cut, and loading placeholders
+
+This replaces updates 25, 26 and 27. It is everything that has changed since
+what is live on the site right now, so upload this one and ignore the earlier
+zips whether or not you got to them.
+
+
+WHAT TO UPLOAD (GitHub web UI, same as always)
+
+  public/app.js            replaces public/app.js
+  public/styles.css        replaces public/styles.css
+  public/sw.js             replaces public/sw.js
+  lib/api.mjs              replaces lib/api.mjs
+  lib/scoring.mjs          replaces lib/scoring.mjs
+  lib/winprob.mjs          replaces lib/winprob.mjs
+  lib/push.mjs             new file, goes in lib/
+  package.json             replaces package.json
+  package-lock.json        replaces package-lock.json
+  test/autodraft.test.mjs  new file, goes in test/
+  test/nocut.test.mjs      new file, goes in test/
+  test/order.test.mjs      new file, goes in test/
+  test/push.test.mjs       new file, goes in test/
+  test/fixtures/           new folder with two files, goes in test/
+
+package.json and package-lock.json both have to go up, and they have to go up
+together. The server now uses a library called web-push to send notifications,
+and Netlify installs it from those two files on the next build. If only one of
+them changes the build fails.
+
+Do not upload the keys file I sent you. It has a private key in it and the
+repo is public.
+
+
+THEN, IN NETLIFY (one time, or notifications stay switched off)
+
+Project configuration > Environment variables > Add a variable. Add all three
+from that keys file:
+
+  VAPID_PUBLIC_KEY
+  VAPID_PRIVATE_KEY
+  VAPID_SUBJECT
+
+Redeploy after adding them. Until they are there the app hides the notification
+settings and everything else works normally, so there is no rush and nothing
+breaks if you wait.
+
+
+1. AUTO DRAFT
+
+A switch at the top of My list in the Draft tab: "Draft for me automatically."
+Off until a manager turns it on, and only visible once they are logged in.
+
+The picking happens on the server, so a manager can turn it on, close their
+phone and go play golf. When their turn comes up the app takes the top golfer
+on their list who is still available.
+
+  - Turning it on while you are already on the clock drafts for you right away.
+  - If several managers in a row have it on, all of those picks land at once.
+  - If someone else takes a golfer off your list first, it moves down the list.
+  - Empty or used up list: it does nothing and leaves you on the clock.
+  - The switch is greyed out until you have starred at least one golfer.
+  - Admin undo of an automatic pick switches that manager off, so the undo
+    sticks instead of the app re-taking the same golfer a second later.
+  - Every automatic pick is recorded as automatic in the pick data.
+
+
+2. NOTIFICATIONS
+
+Five of them, all sent from the server so they reach a phone that is closed:
+
+  Draft starting        opens the Draft tab
+  You're on the clock   opens the Draft tab
+  You're up next        opens the Draft tab, fires one pick ahead
+  Cut line is set       opens the Cut tab, says how many of yours survived
+  Final results         opens Standings, says who won and where you finished
+
+Each manager chooses which ones they want. The choice follows the person across
+tournaments the same way their PIN does, and so does the sign-up itself, so
+nobody has to do this again next major. One person can sign up several devices.
+
+Tapping a notification reuses an open window instead of piling up tabs. A
+subscription the phone has thrown away is dropped automatically the next time
+something is sent to it.
+
+IPHONE: this only works once the app is on the home screen and opened from that
+icon. In Safari it will not work at all. That is Apple's rule. The account page
+has the steps, and it tells anyone on an iPhone who has not done it yet.
+
+
+3. ACCOUNT PAGE
+
+Under More, called Account. Three sections: who you are, your PIN, and
+notifications, with the home screen instructions at the bottom.
+
+Change PIN moved here off the Draft tab, which now has an Account button next
+to your name instead. The notification switches stay hidden until the device
+itself is signed up, so nothing on screen claims to be on when no alert could
+actually arrive.
+
+
+4. YOUR ADMIN CONTROLS
+
+  - Send me a test, on your own account page.
+  - Nudge, in the clock banner next to Undo. Re-sends the on the clock alert to
+    whoever is holding things up, and tells you if they have no device.
+  - A Notifications card on the admin page listing who is reachable, and naming
+    the ones who are not so you know who still needs a text.
+
+
+5. EVENTS WITH NO CUT
+
+A checkbox on the admin page, "This event has a cut", ticked by default. Untick
+it for a limited field event where everyone plays all four rounds. It is set
+per tournament, so the majors are unaffected.
+
+With it off:
+  - The Cut tab disappears from the bottom bar and the top nav.
+  - The Projected Cutline strip drops off Standings.
+  - An old link or bookmark to the cut page lands on Standings rather than a
+    dead screen.
+  - Standings stops asking the server for a cut projection it will never show.
+  - Your cut numbers (top 65 and ties) are kept, not wiped, so ticking it back
+    on restores what you had.
+
+The real reason this needed doing: win chance was simulating a cut after round
+2 and giving the golfers it decided had missed it the 80 stroke penalty for
+rounds 3 and 4. At an event with no cut that is fiction, and it hit trailing
+managers hardest, because the cut is exactly what would otherwise end their
+comeback. That is now switched off along with the tab.
+
+
+6. HOW THE DRAFT ORDER WAS DECIDED
+
+Two buttons on the admin page instead of one. The arrows now just move the
+list on screen, and the note under it says "Moved but not saved yet" until you
+press Save this order. Randomize order saves straight away.
+
+Either way the app records how the order came about, and every manager sees it
+on a line above the draft board on their Draft tab:
+
+  Randomized by the app on Dec 1, 2:18 PM.
+  Order set by hand on Dec 1, 2:18 PM.
+
+Re-rolls are counted. Randomize a second time and you get a confirmation box
+first, and the managers' line reads "Randomized 3 times in all." That is
+deliberate: the message is only worth something if the order cannot be quietly
+re-rolled until the admin likes his own slot. Tell me if you would rather the
+count came out and it only ever showed the date.
+
+Saving the same order again does not restamp it, and the order still locks as
+soon as the first pick is made.
+
+The shuffle now uses the operating system's random source instead of
+Math.random. It costs nothing and removes the one technical objection anyone
+could raise.
+
+
+7. LOADING PLACEHOLDERS
+
+Tapping a tab now lights up that tab straight away and shows grey placeholder
+bars in the shape of the page that is coming. Before this the old page sat
+there until the new data arrived.
+
+They only appear if the data takes longer than about a fifth of a second, so a
+quick hop between tabs does not flash grey at you. The tournament name stays on
+screen rather than being replaced by a grey bar.
+
+
+8. SMALL FIXES
+
+  - The draft page no longer throws a console error if its background refresh
+    lands after you have already navigated away.
+  - Tapping More during a slow page load no longer errors out.
+  - Service worker cache version bumped to v3, so phones with the app on the
+    home screen pick up this release cleanly.
+  - npm test now runs the whole suite instead of two files.
+
+
+TESTS
+
+  node --test test/*.test.mjs      69 passing
+
+The notification tests run the real send path against a stand-in push service,
+which is what the self-signed certificate in test/fixtures is for. It is only
+used by the tests and never ships to anyone.
+
+What I could not test from here is the last hop to Apple's own servers. First
+real check should be you adding the app to your home screen, opening it from
+that icon, and hitting Send me a test.

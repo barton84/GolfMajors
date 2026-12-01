@@ -90,6 +90,7 @@ try { const t = localStorage.getItem('theme'); applyTheme(t ? JSON.parse(t) : 'g
 
 // ---------- routing ----------
 let index = { currentId: null, drafts: [] };
+let loadedDraft = null;   // the last tournament fetched in full, for the stub case above
 // Polling pauses while the tab is hidden (phone locked, other tab in front) and catches up the
 // moment it's visible again, so a phone left on the counter isn't calling the server all day.
 let timers = [];
@@ -125,7 +126,7 @@ const NAV_ICON = {
   field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
 };
-const MORE_VIEWS = ['rules', 'history', 'admin', 'sidebet'];
+const MORE_VIEWS = ['rules', 'history', 'admin', 'account'];
 
 function setTabs(draft, active) {
   const t = $('#tabs');
@@ -134,7 +135,7 @@ function setTabs(draft, active) {
     const base = `#/d/${draft.id}`;
     links.push(['draft', `${base}/draft`, 'Draft']);
     links.push(['leaderboard', `${base}/leaderboard`, 'Standings']);
-    links.push(['cut', `${base}/cut`, 'Cut']);
+    if (draft.settings?.hasCut !== false) links.push(['cut', `${base}/cut`, 'Cut']);
     links.push(['field', `${base}/field`, 'Field']);
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
@@ -152,28 +153,38 @@ function drawBottomNav(draft, active) {
   const items = [
     ['draft', `${base}/draft`, 'Draft'],
     ['leaderboard', `${base}/leaderboard`, 'Standings'],
-    ['cut', `${base}/cut`, 'Cut'],
+    ...(draft.settings?.hasCut === false ? [] : [['cut', `${base}/cut`, 'Cut']]),
     ['field', `${base}/field`, 'Field'],
   ];
   nav.innerHTML = items.map(([k, href, label]) =>
     `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
     `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
-  $('#moreTab').onclick = (e) => { e.preventDefault(); showMore(draft); };
+  // While a page is still loading the tab bar is built from a stub, which has no managers on it.
+  // Use the last fully loaded tournament in that case, and ignore the tap if there isn't one.
+  $('#moreTab').onclick = (e) => {
+    e.preventDefault();
+    const full = draft.managers ? draft : loadedDraft && loadedDraft.id === draft.id ? loadedDraft : null;
+    if (full) showMore(full);
+  };
 }
 
 async function route() {
   clearTimers();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   window.scrollTo({ top: 0, behavior: 'instant' });
+  startPending(parts);
   try {
     if (!parts.length) {
       await loadIndex();
+      cancelPending();
       if (!index.currentId) return renderEmpty();
       return go(`#/d/${index.currentId}`, true);
     }
-    if (parts[0] === 'history') { setTabs(await currentDraftStub(), 'history'); return renderHistory(); }
+    if (parts[0] === 'history') { const stub = await currentDraftStub(); cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
     if (parts[0] === 'admin') {
-      setTabs(await currentDraftStub(), 'admin');
+      const stub = await currentDraftStub();
+      cancelPending();
+      setTabs(stub, 'admin');
       if (!isAdmin()) return renderLogin();
       if (parts[1] === 'new') return renderCreate();
       if (parts[1] === 'winners') return renderWinnersEditor();
@@ -182,18 +193,23 @@ async function route() {
     }
     if (parts[0] === 'd' && parts[1]) {
       const [draft] = await Promise.all([api('GET', `/draft/${parts[1]}`), loadIndex()]);
+      cancelPending();
+      loadedDraft = draft;
       let view = parts[2];
       if (!view) view = draft.status === 'setup' || draft.status === 'drafting' ? 'draft' : 'leaderboard';
       setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
       if (view === 'draft') return renderDraftRoom(draft);
       if (view === 'leaderboard') return renderLeaderboard(draft);
-      if (view === 'cut') return renderCut(draft);
+      if (view === 'cut') return draft.settings?.hasCut === false ? go(`#/d/${draft.id}/leaderboard`, true) : renderCut(draft);
       if (view === 'field') return renderField(draft);
       if (view === 'sidebet') return go(`#/d/${draft.id}/leaderboard`, true);
       if (view === 'rules') return renderRules(draft);
+      if (view === 'account') return renderAccount(draft);
     }
+    cancelPending();
     app.innerHTML = '<div class="card pad">Page not found. <a href="#/">Go home</a></div>';
   } catch (e) {
+    cancelPending();
     app.innerHTML = `<div class="notice bad">${esc(e.message)}</div><p><a href="#/">Back to home</a></p>`;
   }
 }
@@ -244,6 +260,7 @@ function renderDraftRoom(draft) {
   // Watchlist: the logged-in manager's starred golfers, in their order. null until loaded.
   let watch = null;
   let watchFor = null;
+  let auto = false;   // draft for me from my list
   let view = 'all';
   const adminLists = {}; // managerId -> { pick, keys } for picking on someone's behalf
   // Once the draft is done the player list has nothing left to do, so phones open on the board.
@@ -264,7 +281,7 @@ function renderDraftRoom(draft) {
         </div>
         <div class="list" id="plist"></div>
       </section>
-      <section class="card board-pane"><div class="table-wrap" id="board"></div></section>
+      <section class="card board-pane"><div class="board-note tiny muted" id="orderWhy"></div><div class="table-wrap" id="board"></div></section>
     </div>`;
 
   $$('.mobile-tabs .btn').forEach((b) => (b.onclick = () => {
@@ -285,7 +302,9 @@ function renderDraftRoom(draft) {
     if (watchFor === m.managerId && watch) return;
     watchFor = m.managerId;
     try {
-      watch = (await api('POST', `/draft/${state.id}/watchlist`, { managerId: m.managerId, pin: m.pin })).keys;
+      const r = await api('POST', `/draft/${state.id}/watchlist`, { managerId: m.managerId, pin: m.pin });
+      watch = r.keys;
+      auto = !!r.auto;
     } catch (e) {
       watch = [];
       toast(e.message);
@@ -301,6 +320,24 @@ function renderDraftRoom(draft) {
     saveTimer = setTimeout(() => {
       api('POST', `/draft/${state.id}/watchlist`, { managerId: m.managerId, pin: m.pin, keys: watch }).catch((e) => toast(`Couldn't save your list: ${e.message}`));
     }, 400);
+  }
+  // Switching this on saves straight away rather than on the usual delay, because it can take a
+  // pick the moment it lands. Turning it on while you are already up drafts for you right now.
+  function setAuto(on) {
+    const m = me(state);
+    if (!m) return;
+    auto = on;
+    drawPlayers();
+    drawClock();
+    clearTimeout(saveTimer);
+    api('POST', `/draft/${state.id}/watchlist`, { managerId: m.managerId, pin: m.pin, keys: watch, auto: on }).then(
+      async () => {
+        toast(on ? 'Auto draft is on.' : 'Auto draft is off.');
+        // It may have taken a pick on the way, so pull the draft again rather than wait for the poll.
+        if (on) try { state = await api('GET', `/draft/${state.id}`); drawAll(); } catch {}
+      },
+      (e) => { auto = !on; drawPlayers(); drawClock(); toast(e.message); },
+    );
   }
   function toggleWatch(key) {
     if (!watch) return;
@@ -331,13 +368,13 @@ function renderDraftRoom(draft) {
   function drawWho() {
     const m = me(state);
     $('#whoami').innerHTML = m
-      ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><button class="btn sm" id="chPin">Change PIN</button><button class="btn sm" id="notMe">Switch</button>`
+      ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><a class="btn sm" href="#/d/${state.id}/account">Account</a><button class="btn sm" id="notMe">Switch</button>`
       : `<button class="btn primary" id="iAm">Manager Login</button>`;
     if ($('#notMe')) $('#notMe').onclick = () => { forgetMe(state.id); watch = null; watchFor = null; drawAll(); };
-    if ($('#chPin')) $('#chPin').onclick = () => changePin(state, m);
     if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(drawAll);
   }
   function drawClock() {
+    if (!$('#clock')) return;      // the user has navigated away
     const c = state.onClock;
     const m = me(state);
     const meta = [`<span class="pill ${state.status === 'drafting' ? 'live' : ''}">${statusLabel[state.status]}</span>`, `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`];
@@ -352,8 +389,10 @@ function renderDraftRoom(draft) {
       if (mine && watch) {
         const g = topAvailable(watch);
         quick = g
-          ? `<div class="quick"><span class="small">Top of your list</span><button class="btn accent" data-quick="${esc(g.key)}">Draft ${esc(g.name)}</button></div>`
-          : watch.length ? '<div class="quick small">Everyone on your list is gone.</div>' : '';
+          ? `<div class="quick">${auto ? '<span class="small">Auto draft is on, taking</span>' : '<span class="small">Top of your list</span>'}<button class="btn accent" data-quick="${esc(g.key)}">Draft ${esc(g.name)}</button></div>`
+          : watch.length
+            ? `<div class="quick small">Everyone on your list is gone${auto ? ', so auto draft has nothing to take' : ''}.</div>`
+            : '';
       } else if (!mine && isAdmin()) {
         const cached = adminLists[c.managerId];
         if (!cached || cached.pick !== c.pick) {
@@ -364,14 +403,19 @@ function renderDraftRoom(draft) {
         if (g) quick = `<div class="quick"><span class="small">Top of ${esc(mgrName(state, c.managerId))}'s list</span><button class="btn accent" data-quick="${esc(g.key)}">Pick ${esc(g.name)} for them</button></div>`;
       }
       el.innerHTML = `<div class="clock ${mine ? 'me' : ''}"><div><div class="small">Round ${c.round}, pick ${c.pick}${c.round > state.settings.starters ? ' (substitute round)' : ''}</div><div class="big">${mine ? "You're on the clock" : `On the clock: ${esc(mgrName(state, c.managerId))}`}</div></div>
-        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<button class="btn sm" id="undo" style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)">Undo last pick</button>` : ''}</div></div>`;
+        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<button class="btn sm" id="nudge" style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)">Nudge</button><button class="btn sm" id="undo" style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)">Undo last pick</button>` : ''}</div></div>`;
       $$('[data-quick]', el).forEach((b) => (b.onclick = () => pick(b.dataset.quick)));
+      if ($('#nudge')) $('#nudge').onclick = () => guard(async () => {
+        const r = await api('POST', `/admin/draft/${state.id}/nudge`);
+        toast(r.sent ? `Nudged ${r.name}.` : `${r.name} has no device signed up for notifications.`);
+      });
       if ($('#undo')) $('#undo').onclick = () => guard(async () => { if (await confirmBox('Undo last pick?', 'This removes the most recent pick.', 'Undo')) { state = await api('POST', `/admin/draft/${state.id}/undo`); drawAll(); } });
     } else {
       el.innerHTML = `<div class="clock"><div><div class="big">The draft is complete</div><div class="small">Good luck, everyone.</div></div><a class="btn accent" href="#/d/${state.id}/leaderboard">View leaderboard</a></div>`;
     }
   }
   function drawPlayers() {
+    if (!$('#plist') || !$('#hideTaken')) return;
     const taken = new Map(state.picks.map((p) => [p.key, p]));
     const hide = $('#hideTaken').checked;
     const c = state.onClock;
@@ -396,10 +440,14 @@ function renderDraftRoom(draft) {
         $('#plist').innerHTML = `<div class="pad muted small">Log in as a manager to build your list. Star golfers you want, put them in order, and when you're on the clock the top one is a single tap away. Nobody else can see it.</div>`;
         return;
       }
-      if (!watch) { $('#plist').innerHTML = '<div class="pad muted small">Loading your list...</div>'; return; }
+      if (!watch) { $('#plist').innerHTML = `<div class="sk-wrap">${Array.from({ length: 5 }, (_, i) => `<div class="sk" style="width:${[88, 72, 80, 66, 76][i]}%"></div>`).join('')}</div>`; return; }
       const rows = watch.map((k) => state.field.find((g) => g.key === k)).filter(Boolean).filter(matches);
       let rank = 0;
-      $('#plist').innerHTML = rows.length
+      const autoRow = state.status === 'final' ? '' : `<label class="switchrow">
+        <span><span class="st">Draft for me automatically</span><span class="sd">When your turn comes up, the app takes the top golfer still available on this list. Works with your phone closed.</span></span>
+        <input type="checkbox" id="autoDraft" role="switch" ${auto ? 'checked' : ''} ${watch.length ? '' : 'disabled'} />
+      </label>`;
+      $('#plist').innerHTML = autoRow + (rows.length
         ? rows.map((g) => {
             const t = taken.has(g.key);
             const i = watch.indexOf(g.key);
@@ -410,7 +458,8 @@ function renderDraftRoom(draft) {
               ${star(g)}${action(g)}
             </div>`;
           }).join('')
-        : `<div class="pad muted small">${watch.length ? 'Everyone on your list has been drafted. Uncheck Hide drafted to see them.' : 'Your list is empty. Tap the star next to any golfer on All golfers to add him. Only you can see your list.'}</div>`;
+        : `<div class="pad muted small">${watch.length ? 'Everyone on your list has been drafted. Uncheck Hide drafted to see them.' : 'Your list is empty. Tap the star next to any golfer on All golfers to add him. Only you can see your list.'}</div>`);
+      if ($('#autoDraft')) $('#autoDraft').onchange = (e) => setAuto(e.target.checked);
     } else {
       const list = state.field.filter(matches);
       $('#plist').innerHTML = list.length
@@ -440,6 +489,11 @@ function renderDraftRoom(draft) {
       html += '</tr>';
     }
     $('#board').innerHTML = html + '</tbody></table>';
+    const why = orderNote(state, { short: true });
+    const el = $('#orderWhy');
+    if (el) el.innerHTML = why
+      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 7.5h12M14 5l2.5 2.5L14 10M19.5 16.5h-12M10 14l-2.5 2.5L10 19"/></svg><span>${esc(why)}</span>`
+      : '';
   }
   function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
 
@@ -573,7 +627,7 @@ function renderLeaderboard(draft) {
     if (!$('#lb')) return;
     const [lb, cut] = await Promise.all([
       api('GET', `/draft/${draft.id}/scores${force ? '?refresh=1' : ''}`),
-      api('GET', `/draft/${draft.id}/cut`).catch(() => null),
+      draft.settings?.hasCut === false ? null : api('GET', `/draft/${draft.id}/cut`).catch(() => null),
     ]);
     const state = lb.event?.state;
     const stateTxt = lb.final ? 'Final' : state === 'in' ? 'Live' : state === 'post' ? 'Round complete' : draft.picks.length ? 'Starts soon' : 'Not started';
@@ -600,7 +654,7 @@ function renderLeaderboard(draft) {
       ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrDot(draft, t.managerId)}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
         <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num strokes ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
       </tbody></table></div>
-      ${wp ? `<p class="wp-note">Win chance: the rest of the tournament played out ${wp.sims.toLocaleString()} times from live scores, including who misses the cut and takes ${lb.settings.penalty}s.<span class="hide-sm"> Top ${wp.paid} is the chance of finishing in the money.</span> Every golfer is treated as equally good from here, so it sharpens as the week goes on.</p>` : ''}</div>
+</div>
 `;
     // Only while the cut is still in play. Once it is decided this drops off and the Cut tab has the result.
     const cutStrip = cut?.available && !cut.final && cut.lines?.length
@@ -611,17 +665,21 @@ function renderLeaderboard(draft) {
       : '';
     // Side bet lives here now rather than in a tab of its own.
     const sb = (lb.sideBet || []).filter((x) => x.golfers.length);
-    const sideBet = sb.length ? `<section class="card">
-      <div class="pad" style="padding-bottom:6px"><h2 style="margin:0">Side bet</h2>
-        <p class="tiny muted" style="margin:4px 0 0">Best single backup golfer. Ties go to the better second backup.${draft.sideBet?.payout ? ` Payout ${esc(draft.sideBet.payout)}.` : ''}</p>
-        ${lb.final && lb.sideBetWinner ? `<p class="tiny" style="margin:6px 0 0"><b>Winner: ${esc(lb.sideBetWinner)}</b></p>` : lb.sideBetTie ? '<p class="tiny muted" style="margin:6px 0 0">Tied at the top. The admin picks the winner at finalize.</p>' : ''}</div>
+    const sbLead = sb[0];
+    const sbOpen = store.get('sbOpen', false);
+    const sideBet = sb.length ? `<details class="card disclose" id="sbCard" ${sbOpen ? 'open' : ''}>
+      <summary><span class="d-title">Side bet</span>
+        ${sbLead ? `<span class="d-sum">${mgrDot(draft, sbLead.managerId)}${esc(sbLead.manager)} <b class="${parCls(sbLead.golfers[0]?.teamToPar)}">${esc(fmtPar(sbLead.golfers[0]?.teamToPar))}</b></span>` : ''}
+        <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
+      </summary>
+      ${lb.final && lb.sideBetWinner ? `<p class="d-note"><b>Winner: ${esc(lb.sideBetWinner)}</b></p>` : lb.sideBetTie ? '<p class="d-note">Tied at the top. The admin picks the winner at finalize.</p>' : ''}
       <div class="table-wrap"><table class="standings sb"><thead><tr><th>Pos</th><th>Manager</th><th>Best backup</th><th class="num">Score</th><th class="hide-sm">Next backup</th></tr></thead><tbody>
       ${sb.map((x) => `<tr class="${x.rank === 1 ? 'first' : ''} ${x.managerId === mine ? 'mine' : ''}">
         <td class="rank">${x.rank}</td><td class="mgr">${mgrDot(draft, x.managerId)}${esc(x.manager)}</td>
         <td class="g">${esc(x.golfers[0]?.name || '')}${x.golfers[0] && x.golfers[0].status !== 'active' ? ` <span class="badge out">${esc(x.golfers[0].status.toUpperCase())}</span>` : ''}</td>
         <td class="num score ${parCls(x.golfers[0]?.teamToPar)}">${esc(fmtPar(x.golfers[0]?.teamToPar))}</td>
         <td class="hide-sm muted">${x.golfers[1] ? `${esc(x.golfers[1].name)}, ${esc(fmtPar(x.golfers[1].teamToPar))}` : ''}</td></tr>`).join('')}
-      </tbody></table></div></section>` : '';
+      </tbody></table></div></details>` : '';
 
     // Your own team first, then everyone else in rank order.
     const ordered = mine ? [...lb.teams].sort((a, b) => (b.managerId === mine) - (a.managerId === mine)) : lb.teams;
@@ -632,11 +690,12 @@ function renderLeaderboard(draft) {
       <tbody>${t.lineup.map((g) => golferRow(g, g.counting ? '' : 'dim')).join('')}
       ${t.bench.filter((b) => !b.usedAsSub).map((g) => golferRow({ ...g, pos: `R${g.round}` }, 'bench-row')).join('')}</tbody></table></div>
     </article>`).join('');
-    $('#lb').outerHTML = `<div id="lb">${standings}${cutStrip}${sideBet}<div class="legend tiny">
+    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}<div class="legend tiny">
       <span><i class="sw sw-dim"></i>Faded row: doesn't count toward the team score</span>
       <span><i class="sw sw-bench"></i>Gray row: unused backup</span>
       <span><i class="sw sw-pen">&ndash;</i>Missed round: counts as ${lb.settings.penalty} shots</span>
     </div><div class="teams">${cards}</div></div>`;
+    if ($('#sbCard')) $('#sbCard').ontoggle = () => store.set('sbOpen', $('#sbCard').open);
     $$('#lb .tb-chip').forEach((b) => (b.onclick = () => showTiebreak(lb, b.dataset.tb)));
     $$('#lb .g-link').forEach((b) => (b.onclick = () => {
       const g = lb.teams.flatMap((t) => [...t.lineup, ...t.bench]).find((x) => (x.pickKey || x.key) === b.dataset.card);
@@ -661,7 +720,7 @@ async function showScorecard(draft, key, name, g) {
   const m = $('#modal');
   m.classList.add('wide');
   m.onclose = () => m.classList.remove('wide');
-  m.onclick = (e) => { if (e.target === m) m.close(); };
+  m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
   const head = `<div class="sc-head"><div><h3 style="margin:0">${esc(name)}</h3>
     <div class="tiny muted">${g ? [g.pos && `Pos ${esc(g.pos)}`, g.status !== 'active' ? esc(g.status.toUpperCase()) : `${esc(fmtPar(g.teamToPar))} total`, g.thru && g.status === 'active' ? `Thru ${esc(g.thru)}` : ''].filter(Boolean).join(' · ') : ''}</div>${g?.subFor ? `<div class="tiny" style="margin-top:4px"><span class="badge">SUB</span> Subbed in for ${esc(g.subFor)}</div>` : ''}</div>
     <button class="btn sm" value="close" id="scClose">Close</button></div>`;
@@ -725,17 +784,87 @@ function showTiebreak(lb, managerId) {
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" value="close">Close</button></div>`;
   m.showModal();
   $('button', m).onclick = () => m.close();
-  m.onclick = (e) => { if (e.target === m) m.close(); };
+  m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
 }
 // ---------- More sheet ----------
 const SHEET_ICON = {
-  sidebet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3.5l2.5 5.2 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8z"/></svg>',
   rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   winners: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5.5H5.5A2.5 2.5 0 0 0 8 10M16 5.5h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 13v3M9 20h6M10.5 16h3l.5 4h-4z"/></svg>',
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M4.9 7.8l1.7 1M17.4 15.2l1.7 1M4.9 16.2l1.7-1M17.4 8.8l1.7-1"/></svg>',
   theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 0 0 15z" fill="currentColor" stroke="none"/></svg>',
   login: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>',
+  account: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/><path d="M17.5 3.5v3M16 5h3"/></svg>',
 };
+
+// A click on the backdrop reports the dialog itself as the target, but so does a click on the
+// dialog's own padding, so the coordinates decide. Keyboard-activated clicks report 0,0 and are
+// never a backdrop click.
+const clickedOutside = (dialog, e) => {
+  if (e.target !== dialog) return false;
+  if (!e.clientX && !e.clientY) return false;
+  const r = dialog.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+};
+
+// Swipe the sheet down to close it, the way an iOS sheet behaves. A drag only starts when the
+// sheet is scrolled to the top, so flicking through a long list still scrolls normally.
+function makeSwipeToClose(sheet) {
+  if (sheet.dataset.swipe) return;
+  sheet.dataset.swipe = '1';
+  const CLOSE_AT = 90;        // px dragged before it dismisses
+  const FLICK = 0.5;          // px per ms, a quick flick closes from a shorter drag
+  let startY = 0, startT = 0, dy = 0, dragging = false, captured = false, id = null;
+
+  const reset = (animate) => {
+    sheet.style.transition = animate ? 'transform .22s cubic-bezier(.2,.7,.3,1)' : '';
+    sheet.style.transform = '';
+    sheet.style.touchAction = '';
+  };
+
+  sheet.addEventListener('pointerdown', (e) => {
+    if (e.button) return;                                   // right click
+    if (sheet.scrollTop > 0) return;                        // let the list scroll first
+    if (e.target.closest('input, select, textarea')) return;
+    startY = e.clientY; startT = performance.now(); dy = 0; dragging = true; captured = false; id = e.pointerId;
+    sheet.style.transition = 'none';
+  });
+
+  sheet.addEventListener('pointermove', (e) => {
+    if (!dragging || e.pointerId !== id) return;
+    dy = e.clientY - startY;
+    if (dy <= 0) { sheet.style.transform = ''; return; }
+    if (dy > 6) {
+      sheet.style.touchAction = 'none';                     // we own the gesture now
+      // Capture now, so a drag that runs off the bottom of the screen still ends here.
+      if (!captured) { try { sheet.setPointerCapture(id); captured = true; } catch {} }
+      if (e.cancelable) e.preventDefault();
+    }
+    sheet.style.transform = `translateY(${dy}px)`;
+  });
+
+  const end = (e) => {
+    if (!dragging || (e.pointerId !== undefined && e.pointerId !== id)) return;
+    dragging = false;
+    if (captured) { try { sheet.releasePointerCapture(id); } catch {} captured = false; }
+    const speed = dy / Math.max(1, performance.now() - startT);
+    if (dy > CLOSE_AT || (dy > 24 && speed > FLICK)) {
+      sheet.style.transition = 'transform .18s ease-in';
+      sheet.style.transform = `translateY(${Math.max(sheet.offsetHeight, dy + 200)}px)`;
+      setTimeout(() => sheet.close(), 150);
+    } else {
+      reset(true);
+    }
+    // A drag still ends in a click, which would fire whatever row you let go over.
+    if (Math.abs(dy) > 6) {
+      const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      sheet.addEventListener('click', swallow, true);
+      setTimeout(() => sheet.removeEventListener('click', swallow, true), 0);
+    }
+  };
+  sheet.addEventListener('pointerup', end);
+  sheet.addEventListener('pointercancel', end);
+  sheet.addEventListener('close', () => reset(false));
+}
 
 function showMore(draft) {
   const m = $('#sheet');
@@ -750,13 +879,14 @@ function showMore(draft) {
           <button class="btn sm" id="sheetSwitch" style="margin-left:auto">Switch</button></div>`
       : `<button class="srow" id="sheetLogin"><span class="ic">${SHEET_ICON.login}</span>Manager login<span class="chev">&rsaquo;</span></button>`}
     <h4>Tournament</h4>
-    <a class="srow" href="${base}/sidebet"><span class="ic">${SHEET_ICON.sidebet}</span>Side bet<span class="chev">&rsaquo;</span></a>
-    <a class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
-    <a class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
     <h4>Settings</h4>
+    <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
       <span class="seg2"><button data-theme-set="golf" class="${theme === 'golf' ? 'on' : ''}">Golf</button><button data-theme-set="arena" class="${theme === 'arena' ? 'on' : ''}">Arena</button></span></div>
-    <a class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>`;
+    <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>`;
+  makeSwipeToClose(m);
   m.showModal();
   // A link inside a dialog needs the dialog closed first, or the page changes behind it.
   $$('a.srow', m).forEach((a) => (a.onclick = () => m.close()));
@@ -766,7 +896,7 @@ function showMore(draft) {
   }));
   if ($('#sheetSwitch')) $('#sheetSwitch').onclick = () => { forgetMe(draft.id); m.close(); route(); };
   if ($('#sheetLogin')) $('#sheetLogin').onclick = () => { m.close(); identify(draft).then(() => route()); };
-  m.onclick = (e) => { if (e.target === m) m.close(); };
+  m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
 }
 
 function fmtAgo(iso) {
@@ -780,6 +910,53 @@ function fmtAgo(iso) {
 }
 const skeleton = (rows = 6) => `<div class="card"><div class="sk-wrap">${Array.from({ length: rows }, (_, i) =>
   `<div class="sk" style="width:${[92, 78, 85, 70, 88, 64, 80, 74][i % 8]}%"></div>`).join('')}</div></div>`;
+
+const skelHero = () => `<div class="hero"><div><div class="sk sk-title"></div>
+  <div class="row" style="gap:8px;margin-top:12px"><div class="sk sk-pill"></div><div class="sk sk-pill" style="width:76px"></div></div></div></div>`;
+
+// Tapping a tab should show the shape of the next page straight away, not leave the old one
+// sitting there while the data loads. Rough placeholders, sized like what is about to arrive.
+const PENDING_ROWS = { draft: 9, leaderboard: 7, cut: 5, field: 9, rules: 8, history: 8, admin: 4, account: 4 };
+let pendingTimer = null;
+const cancelPending = () => { clearTimeout(pendingTimer); pendingTimer = null; };
+const viewOf = (parts) => {
+  if (parts[0] === 'd' && parts[1]) return parts[2] === 'sidebet' ? 'leaderboard' : parts[2] || null;
+  if (parts[0] === 'history' || parts[0] === 'admin') return parts[0];
+  return parts.length ? undefined : null;
+};
+// The tab lights up the instant it is tapped. The placeholders only appear if the data is slow
+// enough that the wait is noticeable, so a quick hop between tabs doesn't flash grey at you.
+function startPending(parts) {
+  cancelPending();
+  const view = viewOf(parts);
+  if (view === undefined) return;
+  if (parts[0] === 'd' && parts[1]) {
+    const known = loadedDraft?.id === parts[1] ? loadedDraft : null;
+    setTabs({ id: parts[1], settings: known?.settings }, view);
+  }
+  pendingTimer = setTimeout(() => paintPending(parts, view), 180);
+}
+function paintPending(parts, view) {
+  const known = parts[0] === 'd' ? index.drafts.find((x) => x.id === parts[1]) : null;
+  const hero = known
+    ? `<div class="hero"><div><h1>${esc(known.name)}</h1><div class="row" style="gap:8px;margin-top:12px"><div class="sk sk-pill"></div><div class="sk sk-pill" style="width:76px"></div></div></div></div>`
+    : skelHero();
+  if (view === 'draft') {
+    app.innerHTML = `${hero}<div class="card" style="margin-bottom:14px"><div class="sk-wrap"><div class="sk" style="height:20px;width:40%"></div><div class="sk" style="height:26px;width:62%"></div></div></div>${skeleton(8)}`;
+    return;
+  }
+  app.innerHTML = hero + skeleton(PENDING_ROWS[view] || 6);
+}
+
+// How the draft order came about, in plain words. Shown to the admin and to every manager.
+function orderNote(d, { short = false } = {}) {
+  const o = d.orderSet;
+  if (!o?.at) return short ? '' : 'Not set yet, so this is the order the managers were added in.';
+  const when = new Date(o.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  if (o.how !== 'random') return `Order set by hand on ${when}.`;
+  const again = o.rolls > 1 ? ` Randomized ${o.rolls} times in all.` : '';
+  return `${short ? 'Randomized by the app' : 'Order randomized by the app'} on ${when}.${again}`;
+}
 
 const ordinal = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
 
@@ -851,14 +1028,15 @@ function renderCut(draft) {
 }
 
 function renderField(draft) {
-  let filter = 'all';
+  let filter = 'all';          // 'all' | 'drafted' | 'undrafted' | 'teams'
+  let teams = new Set();       // manager ids, when filter is 'teams'
   let sort = { col: 'pos', dir: 1 };
   let search = '';
   let data = null;
   const mgrName = (id) => draft.managers.find((m) => m.id === id)?.name || '';
   app.innerHTML = `<div class="hero"><div><h1>Field</h1><div class="meta" id="fMeta"></div></div>
       <input id="fSearch" type="search" placeholder="Search golfers" autocomplete="off" style="min-width:0;width:220px;max-width:100%" /></div>
-    <div class="chips" id="fChips"></div>
+    <div class="filterbar"><button type="button" class="btn filterbtn" id="filterBtn" aria-haspopup="dialog"></button><span class="tiny muted" id="fCount"></span></div>
     <div id="fErr"></div>
     <div class="card"><div class="table-wrap" id="fTable">${skeleton(8)}</div></div>
     <p class="tiny muted" style="margin:10px 2px">Colored rows are drafted golfers. <b>BU</b> = backup pick (rounds ${draft.settings.starters + 1}+). <b>SUB</b> = backup who replaced a withdrawal and is counting. Tap a golfer for their scorecard.</p>`;
@@ -876,20 +1054,75 @@ function renderField(draft) {
   };
   const roundSort = (i) => (a, b) => (a.rounds[i] || 999) - (b.rounds[i] || 999) || a.sortOrder - b.sortOrder;
 
-  function drawChips() {
+  // One control instead of a row of pills: it names the current filter and opens a menu.
+  function filterOptions() {
     const counts = {};
     data.golfers.forEach((g) => { if (g.owner) counts[g.owner.managerId] = (counts[g.owner.managerId] || 0) + 1; });
-    const chip = (id, label, style = '') => `<button type="button" class="fchip ${filter === id ? 'on' : ''}" data-f="${esc(id)}" style="${style}">${label}</button>`;
-    $('#fChips').innerHTML = chip('all', `All <span>${data.golfers.length}</span>`) + chip('drafted', `Drafted <span>${data.golfers.filter((g) => g.owner).length}</span>`) + chip('undrafted', 'Undrafted')
-      + draft.managers.map((m) => { const [bg, fg] = mgrColor(draft, m.id); return chip(m.id, `${esc(m.name)} <span>${counts[m.id] || 0}</span>`, `--c:${bg};--ct:${fg}`); }).join('');
-    $$('.fchip').forEach((b) => (b.onclick = () => { filter = b.dataset.f; drawChips(); drawTable(); }));
+    const drafted = data.golfers.filter((g) => g.owner).length;
+    return [
+      { group: 'Everyone' },
+      { id: 'all', label: 'All golfers', n: data.golfers.length },
+      { id: 'drafted', label: 'Drafted', n: drafted },
+      { group: 'Teams' },
+      ...draft.managers.map((m) => ({ id: m.id, label: m.name, n: counts[m.id] || 0, color: mgrColor(draft, m.id)[0] })),
+      { group: '' },
+      { id: 'undrafted', label: 'Undrafted', n: data.golfers.length - drafted },
+    ];
+  }
+  function buttonLabel() {
+    if (filter !== 'teams') {
+      const o = filterOptions().find((x) => x.id === filter);
+      return { text: o ? o.label : 'All golfers', color: null };
+    }
+    const picked = draft.managers.filter((m) => teams.has(m.id));
+    if (picked.length === 1) return { text: picked[0].name, color: mgrColor(draft, picked[0].id)[0] };
+    return { text: `${picked.length} teams`, color: null };
+  }
+  function drawChips() {
+    const cur = buttonLabel();
+    $('#filterBtn').innerHTML = `${cur.color ? `<i class="mdot" style="background:${cur.color}"></i>` : ''}${esc(cur.text)}
+      <svg class="caret-dn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>`;
+    $('#filterBtn').onclick = openFilter;
+  }
+  // Teams can be combined, so the sheet stays open while you tick them off.
+  function openFilter() {
+    const m = $('#sheet');
+    const check = '<svg class="tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l5 5 9-11"/></svg>';
+    const blank = '<span style="width:20px"></span>';
+    const render = () => {
+      const isOn = (o) => (o.color ? filter === 'teams' && teams.has(o.id) : filter === o.id);
+      m.innerHTML = `<div class="grabber"></div>` + filterOptions().map((o) => o.group !== undefined
+        ? (o.group ? `<h4>${esc(o.group)}${o.group === 'Teams' ? '<span class="h4-hint">pick as many as you like</span>' : ''}</h4>` : '<div class="sheet-gap"></div>')
+        : `<button class="srow" data-pick-filter="${esc(o.id)}">
+            <span class="ic">${o.color ? `<i class="mdot" style="background:${o.color};width:11px;height:11px"></i>` : ''}</span>
+            ${esc(o.label)}<span class="val">${o.n}</span>${isOn(o) ? check : blank}</button>`).join('')
+        + `<div class="sheet-foot"><button class="btn primary" data-sheet-done>Done</button></div>`;
+      $$('[data-pick-filter]', m).forEach((b) => (b.onclick = () => {
+        const id = b.dataset.pickFilter;
+        if (id === 'all' || id === 'drafted' || id === 'undrafted') {
+          filter = id; teams.clear(); m.close();
+        } else {
+          if (teams.has(id)) teams.delete(id); else teams.add(id);
+          filter = teams.size ? 'teams' : 'all';
+          render();
+        }
+        drawChips();
+        drawTable();
+      }));
+      $('[data-sheet-done]', m).onclick = () => m.close();
+    };
+    render();
+    makeSwipeToClose(m);
+    m.showModal();
+    m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
   }
 
   function drawTable() {
-    let rows = data.golfers.filter((g) => (filter === 'all' ? true : filter === 'drafted' ? g.owner : filter === 'undrafted' ? !g.owner : g.owner?.managerId === filter));
+    let rows = data.golfers.filter((g) => (filter === 'all' ? true : filter === 'drafted' ? !!g.owner : filter === 'undrafted' ? !g.owner : g.owner && teams.has(g.owner.managerId)));
     if (search) rows = rows.filter((g) => g.name.toLowerCase().includes(search));
     const fn = sort.col.startsWith('r') && sort.col.length === 2 ? roundSort(Number(sort.col[1])) : sorters[sort.col];
     rows = [...rows].sort((a, b) => fn(a, b) * sort.dir);
+    if ($('#fCount')) $('#fCount').textContent = `${rows.length} ${rows.length === 1 ? 'golfer' : 'golfers'}${search ? ' match your search' : ''}`;
     const th = (col, label, cls = '') => `<th class="sortable ${cls} ${sort.col === col ? 'sorted' : ''}" data-s="${col}">${label}${sort.col === col ? `<span class="arr">${sort.dir > 0 ? '&#9650;' : '&#9660;'}</span>` : ''}</th>`;
     const started = data.event?.state && data.event.state !== 'pre';
     $('#fTable').innerHTML = rows.length ? `<table class="field-table"><thead><tr>
@@ -960,6 +1193,14 @@ function renderRules(draft) {
     <section><h2>Tiebreaker</h2><p>If two or more teams are tied for 1st, 2nd, or 3rd after the final round:</p><ol>
       <li>Compare the total strokes of the top 2 golfers on each tied team.</li><li>If still tied, compare the top 4 golfers.</li><li>If still tied, compare the top 6 golfers.</li><li>If still tied, compare the top 8 golfers.</li></ol>
       <p>If a tie remains, tied teams split the 1st or 2nd place payout evenly. For a tie in 3rd, each tied manager pays half the entry and no prize is awarded.</p></section>
+    <section><h2>Win chance and the projected cut</h2>
+      <p>Two numbers in this app are estimates the app works out, not league rules. Both come from the same method: the app takes the live scores, plays the rest of the tournament out ${(3000).toLocaleString()} times, and counts how often each result happens.</p>
+      <ul>
+        <li><b>Win chance</b> on the Standings tab is how often a manager finishes first across those runs. <b>Top ${(draft.payouts || []).length || 3}</b> is how often they finish in the money. Each run includes who misses the cut and takes ${s.penalty}s for rounds 3 and 4, and counts each team's best ${s.counting} of ${s.starters}, exactly like real scoring.</li>
+        ${draft.settings?.hasCut === false ? '<li>This event has no cut. Everyone plays all four rounds, so there is no Cut tab and nobody is given the missed round score for a weekend they were never going to miss.</li>' : '<li><b>Projected cutline</b> on the Cut tab is the same idea applied to the cut: the score the cut falls on, and each golfer\'s chance of making the weekend.</li>'}
+      </ul>
+      <p>The one thing to know: from the current hole onward every golfer is treated as equally likely to score well. The app does not know that one player is better than another, only where they stand and how many holes are left. So the numbers are rough on Thursday and sharpen as the week goes on, and they are for arguing over, not for settling anything.</p>
+    </section>
     ${pay.length ? `<section><h2>Payout Structure</h2><div class="table-wrap"><table><thead><tr><th>Place</th><th>Prize</th></tr></thead><tbody>${pay.map((p) => `<tr><td>${esc(p.place)}</td><td>${esc(p.prize)}</td></tr>`).join('')}</tbody></table></div><p class="tiny muted">Payout structure is subject to change each tournament.</p></section>` : ''}
     ${draft.sideBet?.entry || draft.sideBet?.payout ? `<section><h2>Side Bet</h2><ul><li>Entry: ${esc(draft.sideBet.entry || '-')}. Payout: ${esc(draft.sideBet.payout || '-')}.</li><li>The manager whose single best backup golfer (rounds ${s.starters + 1} to ${s.rounds}) has the lowest score wins.</li><li>Ties go to the better second backup.</li></ul></section>` : ''}
   </div>`;
@@ -979,6 +1220,152 @@ async function renderHistory() {
     ${rows.map((w) => `<tr><td>${esc(w.year)}</td><td>${w.draftId ? `<a href="#/d/${esc(w.draftId)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`).join('')}
     </tbody></table></div></div>
     ${archived.length ? `<h2 style="margin-top:24px">Tournaments in the app</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a></td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+}
+
+// ---------- notifications and the account page ----------
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const onApple = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installedToHome = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+const keyBytes = (s) => {
+  const raw = atob((s + '='.repeat((4 - (s.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+
+async function deviceSub() {
+  if (!pushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return await reg.pushManager.getSubscription();
+  } catch { return null; }
+}
+
+const HOME_STEPS = `<details class="card disclose" id="installHelp">
+  <summary>How to put the app on your home screen</summary>
+  <div class="pad stack" style="padding-top:0">
+    <div><b>iPhone and iPad</b><ol class="tight"><li>Open the app in Safari. It has to be Safari, not Chrome.</li>
+      <li>Tap the share button at the bottom, the square with the arrow coming out of it.</li>
+      <li>Scroll down and tap Add to Home Screen, then Add.</li>
+      <li>Open the app from the new icon rather than from Safari. Notifications only work that way.</li></ol></div>
+    <div><b>Android</b><ol class="tight"><li>Open the app in Chrome.</li>
+      <li>Tap the three dots at the top right.</li>
+      <li>Tap Add to Home screen, then Install.</li></ol></div>
+  </div></details>`;
+
+function renderAccount(draft) {
+  const who = me(draft);
+  app.innerHTML = `<div class="hero"><div><h1>Account</h1><div class="meta" id="acctMeta"></div></div></div><div id="acct" class="stack"></div>`;
+  if (!who) {
+    $('#acct').innerHTML = `<div class="card pad stack">
+      <div><b>You are not signed in on this device</b><div class="small muted" style="margin-top:4px">Sign in as your manager to change your PIN and set up notifications. Your PIN works for every tournament.</div></div>
+      <div><button class="btn primary" id="acctLogin">Manager Login</button></div></div>${HOME_STEPS}`;
+    $('#acctLogin').onclick = () => identify(draft).then(() => route());
+    return;
+  }
+
+  const [bg] = mgrColor(draft, who.managerId);
+  let state = null;           // what the server knows: prefs, device count, whether this one is registered
+  let sub = null;             // this browser's push subscription
+  let busy = false;
+
+  const post = (body) => api('POST', `/draft/${draft.id}/push`, { managerId: who.managerId, pin: who.pin, endpoint: sub?.endpoint || null, ...body });
+
+  app.innerHTML = `<div class="hero"><div><h1>Account</h1></div></div>
+    <div class="stack">
+      <div class="card pad acct-id">
+        <span class="me-av lg" style="background:${bg}">${esc(who.name.slice(0, 1).toUpperCase())}</span>
+        <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Signed in on this device</div></div>
+        <button class="btn sm" id="acctSwitch" style="margin-left:auto">Switch</button>
+      </div>
+      <div class="card">
+        <div class="switchrow" style="cursor:default">
+          <span><span class="st">PIN</span><span class="sd">Four digits, and it works for every tournament rather than just this one.</span></span>
+          <button class="btn sm" id="acctPin">Change PIN</button>
+        </div>
+      </div>
+      <div class="card" id="notifCard">${skeleton(3)}</div>
+      ${HOME_STEPS}
+    </div>`;
+  $('#acctSwitch').onclick = () => { forgetMe(draft.id); route(); };
+  $('#acctPin').onclick = () => changePin(draft, who);
+
+  function drawNotifs() {
+    const card = $('#notifCard');
+    if (!card) return;
+    const head = `<div class="pad" style="padding-bottom:6px"><b>Notifications</b><div class="tiny muted" style="margin-top:3px">Sent to this device, even when the app is closed.</div></div>`;
+    if (!state) { card.innerHTML = head + skeleton(3); return; }
+
+    let gate = '';
+    if (!state.configured) gate = 'Notifications are not switched on for this app yet. The admin needs to add the keys on the server.';
+    else if (!pushSupported()) gate = 'This browser cannot do notifications. On an iPhone, open the app in Safari and add it to your home screen.';
+    else if (onApple() && !installedToHome()) gate = 'On an iPhone or iPad, notifications only work once the app is on your home screen. The steps are below. Add it, open the app from the new icon, then come back here.';
+    else if (Notification.permission === 'denied') gate = 'Your phone is blocking notifications for this app. Open Settings, find the app, and allow notifications, then come back.';
+
+    const on = !!state.thisDevice && !!sub;
+    const rows = on
+      ? state.kinds.map((k) => `<label class="switchrow">
+          <span><span class="st">${esc(k.label)}</span><span class="sd">${esc(k.help)}</span></span>
+          <input type="checkbox" role="switch" data-kind="${esc(k.key)}" ${state.prefs[k.key] ? 'checked' : ''} />
+        </label>`).join('')
+      : `<div class="pad tiny muted" style="padding-top:0">Turn that on and you can pick which alerts you want: ${state.kinds.map((k) => esc(k.label.toLowerCase())).join(', ')}.</div>`;
+
+    card.innerHTML = head + (gate
+      ? `<div class="pad"><div class="notice">${esc(gate)}</div></div>`
+      : `<label class="switchrow">
+          <span><span class="st">Notifications on this device</span><span class="sd">${on ? 'This device is set up.' : 'Tap to let the app send you alerts here.'}${state.devices > 1 ? ` You have ${state.devices} devices signed up.` : ''}</span></span>
+          <input type="checkbox" role="switch" id="pushMain" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''} />
+        </label>
+        ${rows}
+        ${on ? `<div class="pad row" style="gap:10px"><button class="btn sm" id="pushTest">Send me a test</button><span class="tiny muted" id="pushNote"></span></div>` : ''}`);
+
+    if ($('#pushMain')) $('#pushMain').onchange = (e) => (e.target.checked ? turnOn() : turnOff());
+    $$('[data-kind]', card).forEach((b) => (b.onchange = () => savePrefs()));
+    if ($('#pushTest')) $('#pushTest').onclick = () => guard(async () => {
+      const r = await post({ action: 'test' });
+      $('#pushNote').textContent = r.test?.sent ? 'Sent. It should arrive in a second.' : 'Nothing went out. Try turning notifications off and on again.';
+    });
+  }
+
+  async function turnOn() {
+    busy = true; drawNotifs();
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('You turned the request down. You can change that in your phone settings.');
+      const reg = await navigator.serviceWorker.ready;
+      sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(state.publicKey) });
+      state = await post({ action: 'subscribe', subscription: sub.toJSON(), ua: navigator.userAgent });
+      toast('Notifications are on for this device.');
+    } catch (e) {
+      toast(e.message || 'That did not work.');
+      state = await post({ action: 'state' }).catch(() => state);
+    }
+    busy = false; drawNotifs();
+  }
+
+  async function turnOff() {
+    busy = true; drawNotifs();
+    try {
+      const endpoint = sub?.endpoint;
+      if (sub) { await sub.unsubscribe().catch(() => {}); }
+      state = await api('POST', `/draft/${draft.id}/push`, { managerId: who.managerId, pin: who.pin, endpoint, action: 'unsubscribe' });
+      sub = null;
+      toast('Notifications are off for this device.');
+    } catch (e) { toast(e.message); }
+    busy = false; drawNotifs();
+  }
+
+  function savePrefs() {
+    const prefs = {};
+    $$('[data-kind]').forEach((b) => (prefs[b.dataset.kind] = b.checked));
+    post({ action: 'prefs', prefs }).catch((e) => toast(e.message));
+  }
+
+  (async () => {
+    sub = await deviceSub();
+    try { state = await post({ action: 'state' }); } catch (e) { toast(e.message); }
+    drawNotifs();
+  })();
 }
 
 // ---------- admin ----------
@@ -1232,7 +1619,9 @@ async function renderCreate() {
         <label class="field">Course par (auto if blank)<input name="par" type="number" placeholder="auto" /></label>
         <label class="field">Cut: top<input name="cutTop" type="number" min="1" value="65" /></label>
         <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" checked /> and ties</span></label>
+        <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" checked /> This event has a cut</span></label>
       </div>
+      <p class="tiny muted" style="margin:-6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
       <button class="btn primary" style="justify-content:center">Create draft</button>
     </section>
   </form>`;
@@ -1257,7 +1646,7 @@ async function renderCreate() {
         year: f.year.value, major: f.major.value, name: f.name.value || `${f.year.value} ${f.major.value}`, eventInput: f.eventInput.value,
         entryFee: f.entryFee.value, payouts: [0, 1, 2].map((i) => ({ place: f[`place${i}`].value, prize: f[`prize${i}`].value })),
         sideBet: { entry: f.sbEntry.value, payout: f.sbPayout.value },
-        settings: { rounds: f.rounds.value, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
+        settings: { rounds: f.rounds.value, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, hasCut: f.hasCut.checked, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
         managers: managers.filter((m) => m.name.trim()),
       });
       toast('Draft created');
@@ -1326,8 +1715,10 @@ async function renderManage(id) {
       </section>
 
       <section class="card pad stack"><h2>3. Draft order</h2>
-        <ul class="order-list">${d.order.map((mid, i) => `<li><span class="n">${i + 1}</span><span class="grow">${esc(mgrName(d, mid))}</span>${locked ? '' : `<button class="btn sm" data-up="${i}" ${i ? '' : 'disabled'}>&uarr;</button><button class="btn sm" data-down="${i}" ${i < d.order.length - 1 ? '' : 'disabled'}>&darr;</button>`}</li>`).join('')}</ul>
-        ${locked ? '<p class="tiny muted">Locked because picks have been made.</p>' : '<button class="btn primary" id="rand">Randomize order</button>'}
+        <ul class="order-list" id="orderList"></ul>
+        <p class="tiny muted" id="orderNote"></p>
+        ${locked ? '<p class="tiny muted">Locked because picks have been made.</p>' : `<div class="row"><button class="btn primary" id="rand">Randomize order</button><button class="btn" id="saveOrder">Save this order</button></div>
+        <p class="tiny muted">Whichever you use, the managers see how the order was decided on their Draft tab.</p>`}
       </section>
 
       <section class="card pad stack field-card"><h2>4. Field</h2>
@@ -1358,6 +1749,11 @@ async function renderManage(id) {
           <p class="tiny muted">A pasted list is only used when there's no ESPN field.</p></details>
         <details id="aliasBox"><summary class="small">Saved name pairings</summary><div id="aliasList" class="small muted" style="margin-top:8px">Loading...</div></details>
         <p class="tiny muted">${d.fieldLoadedAt ? `Last changed ${new Date(d.fieldLoadedAt).toLocaleString()}.` : ''} Drafted golfers are always kept.</p>
+      </section>
+
+      <section class="card pad stack"><h2>Notifications</h2>
+        <p class="tiny muted">Who can be reached on draft night. A manager signs their own phone up from Account on the More menu, and it has to be on their home screen first if they are on an iPhone.</p>
+        <div id="pushAdmin" class="small muted">Loading...</div>
       </section>
 
       <section class="card pad stack"><h2>Edit picks</h2>
@@ -1393,7 +1789,9 @@ async function renderManage(id) {
           <div class="grid-form"><label class="field">Side bet entry<input name="sbEntry" value="${esc(d.sideBet?.entry || '')}" /></label><label class="field">Side bet payout<input name="sbPayout" value="${esc(d.sideBet?.payout || '')}" /></label></div>
           <div class="grid-form"><label class="field">Golfers who play<input name="starters" type="number" value="${d.settings.starters}" /></label><label class="field">Scores that count<input name="counting" type="number" value="${d.settings.counting}" /></label><label class="field">Missed round score<input name="penalty" type="number" value="${d.settings.penalty}" /></label><label class="field">Par<input name="par" type="number" value="${d.settings.par || ''}" placeholder="auto" /></label>
           <label class="field">Cut: top<input name="cutTop" type="number" min="1" value="${d.settings.cut?.top ?? 65}" /></label>
-          <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" ${d.settings.cut?.ties !== false ? 'checked' : ''} /> and ties</span></label></div>
+          <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" ${d.settings.cut?.ties !== false ? 'checked' : ''} /> and ties</span></label>
+          <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" ${d.settings.hasCut === false ? '' : 'checked'} /> This event has a cut</span></label></div>
+          <p class="tiny muted" style="margin:-6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
           <button class="btn sm primary">Save details</button>
         </form>
       </section>
@@ -1413,14 +1811,32 @@ async function renderManage(id) {
       if (!(await confirmBox('Delete this draft?', 'This cannot be undone.', 'Delete'))) return;
       guard(async () => { await api('DELETE', `/admin/draft/${id}`); await loadIndex(); go('#/admin'); });
     });
-    on('#rand', () => act('order', { randomize: true }, 'Order randomized'));
-    $$('[data-up],[data-down]').forEach((b) => (b.onclick = () => {
-      const i = Number(b.dataset.up ?? b.dataset.down);
-      const j = b.dataset.up !== undefined ? i - 1 : i + 1;
-      const o = [...d.order];
-      [o[i], o[j]] = [o[j], o[i]];
-      act('order', { order: o });
-    }));
+    on('#rand', async () => {
+      if (d.orderSet?.how && !(await confirmBox('Randomize again?', 'Everyone can see how many times the order has been randomized, so this will show as a re-roll.', 'Randomize'))) return;
+      act('order', { randomize: true }, 'Order randomized');
+    });
+    // The arrows rearrange the list on screen. Nothing is saved, and nobody is told how the
+    // order was decided, until one of the two buttons is pressed.
+    let pending = [...d.order];
+    const drawOrder = () => {
+      const locked = d.picks.length > 0;
+      const dirty = pending.some((x, i) => x !== d.order[i]);
+      $('#orderList').innerHTML = pending.map((mid, i) => `<li><span class="n">${i + 1}</span><span class="grow">${esc(mgrName(d, mid))}</span>${locked ? '' : `<button class="btn sm" data-up="${i}" ${i ? '' : 'disabled'}>&uarr;</button><button class="btn sm" data-down="${i}" ${i < pending.length - 1 ? '' : 'disabled'}>&darr;</button>`}</li>`).join('');
+      $('#orderNote').innerHTML = dirty ? '<b>Moved but not saved yet.</b>' : esc(orderNote(d));
+      if ($('#saveOrder')) {
+        $('#saveOrder').disabled = !dirty;
+        $('#saveOrder').classList.toggle('primary', dirty);
+        $('#rand').classList.toggle('primary', !dirty);
+      }
+      $$('#orderList [data-up],#orderList [data-down]').forEach((b) => (b.onclick = () => {
+        const i = Number(b.dataset.up ?? b.dataset.down);
+        const j = b.dataset.up !== undefined ? i - 1 : i + 1;
+        [pending[i], pending[j]] = [pending[j], pending[i]];
+        drawOrder();
+      }));
+    };
+    drawOrder();
+    on('#saveOrder', () => act('order', { order: pending }, 'Order saved'));
     const collect = () => $$('.mgr-row').map((r, i) => ({ id: d.managers[i]?.id, name: $('[name=mname]', r).value, pin: $('[name=mpin]', r).value }));
     on('#addMgr', () => {
       const n = $$('.mgr-row').length;
@@ -1461,6 +1877,17 @@ async function renderManage(id) {
       act('pair', { fromName, toKey }, 'Paired and saved');
     })));
     const aliasBox = $('#aliasBox');
+    (async () => {
+      const box = $('#pushAdmin');
+      if (!box) return;
+      const r = await api('GET', `/admin/draft/${id}/push`).catch(() => null);
+      if (!$('#pushAdmin')) return;
+      if (!r) { box.textContent = "Couldn't load this."; return; }
+      if (!r.configured) { box.innerHTML = '<div class="notice bad">Notifications are not set up on the server. Add the VAPID keys in Netlify and redeploy.</div>'; return; }
+      const off = r.managers.filter((m) => !m.devices);
+      box.innerHTML = `<div class="table-wrap"><table class="small"><tbody>${r.managers.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.devices ? `<span class="pill good">${m.devices} device${m.devices === 1 ? '' : 's'}</span>` : '<span class="muted">not signed up</span>'}</td></tr>`).join('')}</tbody></table></div>
+        ${off.length ? `<p class="tiny muted" style="margin-top:8px">${esc(off.map((m) => m.name).join(', '))} will need a text message the old fashioned way.</p>` : ''}`;
+    })();
     if (aliasBox) aliasBox.ontoggle = () => { if (aliasBox.open) loadAliases(); };
     async function loadAliases() {
       const { aliases } = await api('GET', '/admin/aliases').catch(() => ({ aliases: {} }));
@@ -1528,7 +1955,7 @@ async function renderManage(id) {
         name: f.name.value, year: f.year.value, entryFee: f.entryFee.value,
         payouts: (d.payouts || []).map((_, i) => ({ place: f[`place${i}`].value, prize: f[`prize${i}`].value })),
         sideBet: { entry: f.sbEntry.value, payout: f.sbPayout.value },
-        settings: { rounds: d.settings.rounds, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
+        settings: { rounds: d.settings.rounds, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, hasCut: f.hasCut.checked, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
       }, 'Details saved');
     };
   }
