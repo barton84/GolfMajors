@@ -128,6 +128,15 @@ const NAV_ICON = {
 };
 const MORE_VIEWS = ['rules', 'history', 'admin', 'account'];
 
+function hasCutTab(draft) {
+  if (!draft) return true;
+  if (draft.settings) return draft.settings.hasCut !== false;
+  if (typeof draft.hasCut === 'boolean') return draft.hasCut;
+  const known = loadedDraft?.id === draft.id ? loadedDraft : index.drafts.find((x) => x.id === draft.id);
+  if (known?.settings) return known.settings.hasCut !== false;
+  return known?.hasCut !== false;
+}
+
 function setTabs(draft, active) {
   const t = $('#tabs');
   const links = [];
@@ -135,7 +144,7 @@ function setTabs(draft, active) {
     const base = `#/d/${draft.id}`;
     links.push(['draft', `${base}/draft`, 'Draft']);
     links.push(['leaderboard', `${base}/leaderboard`, 'Standings']);
-    if (draft.settings?.hasCut !== false) links.push(['cut', `${base}/cut`, 'Cut']);
+    if (hasCutTab(draft)) links.push(['cut', `${base}/cut`, 'Cut']);
     links.push(['field', `${base}/field`, 'Field']);
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
@@ -153,7 +162,7 @@ function drawBottomNav(draft, active) {
   const items = [
     ['draft', `${base}/draft`, 'Draft'],
     ['leaderboard', `${base}/leaderboard`, 'Standings'],
-    ...(draft.settings?.hasCut === false ? [] : [['cut', `${base}/cut`, 'Cut']]),
+    ...(hasCutTab(draft) ? [['cut', `${base}/cut`, 'Cut']] : []),
     ['field', `${base}/field`, 'Field'],
   ];
   nav.innerHTML = items.map(([k, href, label]) =>
@@ -188,11 +197,13 @@ async function route() {
       if (!isAdmin()) return renderLogin();
       if (parts[1] === 'new') return renderCreate();
       if (parts[1] === 'winners') return renderWinnersEditor();
+      if (parts[1] === 'usage') return renderUsage();
       if (parts[1]) return renderManage(parts[1]);
       return renderAdminHome();
     }
     if (parts[0] === 'd' && parts[1]) {
-      const [draft] = await Promise.all([api('GET', `/draft/${parts[1]}`), loadIndex()]);
+      const who = store.get('me')?.name;
+      const [draft] = await Promise.all([api('GET', `/draft/${parts[1]}${who ? `?who=${encodeURIComponent(who)}` : ''}`), loadIndex()]);
       cancelPending();
       loadedDraft = draft;
       let view = parts[2];
@@ -253,6 +264,9 @@ function forgetMe(draftId) {
   if (draftId) store.del(`me:${draftId}`);
 }
 const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || '?';
+
+// Buttons sitting on the coloured clock banner, which needs its own contrast.
+const GHOST = 'style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)"';
 
 function renderDraftRoom(draft) {
   let state = draft;
@@ -377,11 +391,22 @@ function renderDraftRoom(draft) {
     if (!$('#clock')) return;      // the user has navigated away
     const c = state.onClock;
     const m = me(state);
-    const meta = [`<span class="pill ${state.status === 'drafting' ? 'live' : ''}">${statusLabel[state.status]}</span>`, `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`];
+    const label = state.status === 'setup' && state.picks.length ? 'Paused' : statusLabel[state.status];
+    const meta = [`<span class="pill ${state.status === 'drafting' ? 'live' : ''}">${label}</span>`, `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`];
     $('#dMeta').innerHTML = meta.join('');
     const el = $('#clock');
     if (state.status === 'setup') {
-      el.innerHTML = `<div class="clock"><div><div class="big">Draft hasn't started</div><div class="small">The admin will open the draft when everyone is ready. This page updates on its own.</div></div></div>`;
+      // Picks already on the board means this is a pause, not a draft that has yet to begin.
+      const paused = state.picks.length > 0;
+      el.innerHTML = `<div class="clock"><div><div class="big">${paused ? 'Draft paused' : "Draft hasn't started"}</div><div class="small">${paused
+        ? `${state.picks.length} picks are safe. The admin is sorting something out and will start it again shortly.`
+        : 'The admin will open the draft when everyone is ready.'} This page updates on its own.</div></div>
+        ${isAdmin() ? `<div class="row" style="gap:8px"><button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Start again' : 'Start draft'}</button></div>` : ''}</div>`;
+      if ($('#startDraft')) $('#startDraft').onclick = () => guard(async () => {
+        state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'drafting' });
+        toast(paused ? 'Draft is running again.' : 'Draft started.');
+        drawAll();
+      });
     } else if (c) {
       const mine = m && m.managerId === c.managerId;
       // One tap from the top of a list: your own when it's your turn, or (admin) the list of whoever is up.
@@ -403,7 +428,12 @@ function renderDraftRoom(draft) {
         if (g) quick = `<div class="quick"><span class="small">Top of ${esc(mgrName(state, c.managerId))}'s list</span><button class="btn accent" data-quick="${esc(g.key)}">Pick ${esc(g.name)} for them</button></div>`;
       }
       el.innerHTML = `<div class="clock ${mine ? 'me' : ''}"><div><div class="small">Round ${c.round}, pick ${c.pick}${c.round > state.settings.starters ? ' (substitute round)' : ''}</div><div class="big">${mine ? "You're on the clock" : `On the clock: ${esc(mgrName(state, c.managerId))}`}</div></div>
-        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<button class="btn sm" id="nudge" style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)">Nudge</button><button class="btn sm" id="undo" style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)">Undo last pick</button>` : ''}</div></div>`;
+        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<button class="btn sm" id="nudge" ${GHOST}>Nudge</button><button class="btn sm" id="pauseDraft" ${GHOST}>Pause</button><button class="btn sm" id="undo" ${GHOST}>Undo last pick</button>` : ''}</div></div>`;
+      if ($('#pauseDraft')) $('#pauseDraft').onclick = () => guard(async () => {
+        state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'setup' });
+        toast('Draft paused. Nobody can pick until you start it again.');
+        drawAll();
+      });
       $$('[data-quick]', el).forEach((b) => (b.onclick = () => pick(b.dataset.quick)));
       if ($('#nudge')) $('#nudge').onclick = () => guard(async () => {
         const r = await api('POST', `/admin/draft/${state.id}/nudge`);
@@ -477,7 +507,9 @@ function renderDraftRoom(draft) {
     const byCell = new Map(state.picks.map((p) => [`${p.round}:${p.managerId}`, p]));
     const m = me(state);
     const c = state.onClock;
-    let html = `<table class="board"><thead><tr><th>Rd</th>${state.order.map((id, i) => `<th class="${m && m.managerId === id ? 'me' : ''}">${i + 1}. ${esc(mgrName(state, id))}</th>`).join('')}</tr></thead><tbody>`;
+    const present = new Set(state.present || []);
+    const liveDraft = state.status === 'setup' || state.status === 'drafting';
+    let html = `<table class="board"><thead><tr><th>Rd</th>${state.order.map((id, i) => `<th class="${m && m.managerId === id ? 'me' : ''}">${i + 1}. ${esc(mgrName(state, id))}${liveDraft && present.has(id) ? `<i class="here" title="${esc(mgrName(state, id))} has the draft open" aria-label="in the draft room"></i>` : ''}</th>`).join('')}</tr></thead><tbody>`;
     for (let r = 1; r <= rounds; r++) {
       html += `<tr class="${r > state.settings.starters ? 'subround' : ''}"><td class="rd">${r}${r > state.settings.starters ? '<div class="tiny">SUB</div>' : ''}</td>`;
       state.order.forEach((id, slot) => {
@@ -491,9 +523,10 @@ function renderDraftRoom(draft) {
     $('#board').innerHTML = html + '</tbody></table>';
     const why = orderNote(state, { short: true });
     const el = $('#orderWhy');
-    if (el) el.innerHTML = why
+    const count = liveDraft && present.size ? `<span class="here-count"><i class="here"></i>${present.size} of ${state.managers.length} here</span>` : '';
+    if (el) el.innerHTML = (why
       ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 7.5h12M14 5l2.5 2.5L14 10M19.5 16.5h-12M10 14l-2.5 2.5L10 19"/></svg><span>${esc(why)}</span>`
-      : '';
+      : '') + count;
   }
   function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
 
@@ -515,8 +548,9 @@ function renderDraftRoom(draft) {
   let lastSig = '';
   every(async () => {
     try {
-      const d = await api('GET', `/draft/${state.id}`);
-      const sig = `${d.updatedAt}|${d.picks.length}|${d.status}`;
+      const here = me(state)?.managerId;
+      const d = await api('GET', `/draft/${state.id}${here ? `?here=${encodeURIComponent(here)}` : ''}`);
+      const sig = `${d.updatedAt}|${d.picks.length}|${d.status}|${(d.present || []).join(',')}`;
       if (sig !== lastSig) { lastSig = sig; state = d; drawAll(); }
     } catch {}
   }, 2500);
@@ -690,11 +724,14 @@ function renderLeaderboard(draft) {
       <tbody>${t.lineup.map((g) => golferRow(g, g.counting ? '' : 'dim')).join('')}
       ${t.bench.filter((b) => !b.usedAsSub).map((g) => golferRow({ ...g, pos: `R${g.round}` }, 'bench-row')).join('')}</tbody></table></div>
     </article>`).join('');
-    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}<div class="legend tiny">
+    // The key explains the team cards, so it sits under them rather than between them and the
+    // standings, where it split the page in two.
+    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}<div class="teams">${cards}</div>
+      <div class="legend tiny">
       <span><i class="sw sw-dim"></i>Faded row: doesn't count toward the team score</span>
       <span><i class="sw sw-bench"></i>Gray row: unused backup</span>
       <span><i class="sw sw-pen">&ndash;</i>Missed round: counts as ${lb.settings.penalty} shots</span>
-    </div><div class="teams">${cards}</div></div>`;
+    </div></div>`;
     if ($('#sbCard')) $('#sbCard').ontoggle = () => store.set('sbOpen', $('#sbCard').open);
     $$('#lb .tb-chip').forEach((b) => (b.onclick = () => showTiebreak(lb, b.dataset.tb)));
     $$('#lb .g-link').forEach((b) => (b.onclick = () => {
@@ -1383,9 +1420,91 @@ function renderLogin() {
   };
 }
 
+// Admin only: is everyone ready for draft night, and who has been using the app.
+async function renderUsage() {
+  app.innerHTML = `<div class="hero"><div><h1>Usage</h1><div class="meta" id="uMeta"></div></div>
+    <div class="row"><a class="btn sm" href="#/admin">Back to admin</a></div></div>
+    <div id="uBody">${skeleton(8)}</div>`;
+  const draw = async () => {
+    if (!$('#uBody')) return;
+    const u = await api('GET', '/admin/usage');
+    if (!u.draft) { $('#uBody').outerHTML = '<div id="uBody" class="card pad muted">No tournaments yet.</div>'; return; }
+    $('#uMeta').innerHTML = `<span class="pill">${esc(u.draft.name)}</span><span class="pill">${u.draft.picks} of ${u.draft.totalPicks} picks</span>`;
+
+    // Only things that would actually stop someone drafting. Notifications are a nice to have,
+    // so they get a count rather than a warning.
+    const blockers = (m) => {
+      const bits = [];
+      if (m.pin.locked) bits.push('is locked out of his PIN');
+      else if (!m.pin.hasPin) bits.push('has no PIN');
+      if (!m.lastSeen) bits.push('has never opened the app');
+      return bits;
+    };
+    const notReady = u.managers.filter((m) => blockers(m).length);
+    const reachable = u.managers.filter((m) => m.devices).length;
+    const bell = (m) => {
+      if (!u.pushConfigured) return '<span class="muted">-</span>';
+      if (!m.devices) return '<span class="muted">off</span>';
+      const off = u.kinds.filter((k) => m.prefs && !m.prefs[k.key]);
+      const label = `${m.devices} device${m.devices === 1 ? '' : 's'}`;
+      return `<span class="pill good">${label}</span>${off.length ? `<div class="tiny muted">${esc(off.map((k) => k.label.toLowerCase()).join(', '))} off</div>` : ''}`;
+    };
+    const pinCell = (m) => (m.pin.locked
+      ? '<span class="pill bad">locked</span>'
+      : m.pin.hasPin
+        ? `<span class="pill good">set</span>${m.pin.failed ? `<div class="tiny muted">${m.pin.failed} wrong ${m.pin.failed === 1 ? 'try' : 'tries'}</div>` : ''}`
+        : '<span class="muted">not set</span>');
+    const listCell = (m) => (m.watchlist
+      ? `${m.watchlist} starred${m.autoDraft ? '<div class="tiny"><span class="pill good">auto draft on</span></div>' : ''}`
+      : '<span class="muted">empty</span>');
+
+    const brief = (m) => {
+      const bits = [];
+      if (u.pushConfigured) bits.push(m.devices ? `${m.devices} device${m.devices === 1 ? '' : 's'}` : 'no notifications');
+      if (m.watchlist) bits.push(`${m.watchlist} starred${m.autoDraft ? ', auto draft on' : ''}`);
+      return bits.join(' \u00b7 ');
+    };
+    const rows = u.managers.map((m) => `<tr class="${blockers(m).length ? 'warn-row' : ''}">
+      <td class="mgr">${mgrDot({ managers: u.managers, order: u.managers.map((x) => x.id) }, m.id)}${esc(m.name)}<span class="show-sm tiny muted">${esc(brief(m))}</span></td>
+      <td>${m.lastSeen ? `${esc(ago(new Date(m.lastSeen).toISOString()))}<div class="tiny muted"><span class="hide-sm">${new Date(m.lastSeen).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span><span class="show-sm">${m.visits} visit${m.visits === 1 ? '' : 's'}</span></div>` : '<span class="muted">never</span>'}</td>
+      <td class="num hide-sm">${m.visits || '<span class="muted">0</span>'}</td>
+      <td>${pinCell(m)}</td>
+      <td class="hide-sm">${bell(m)}</td>
+      <td class="hide-sm">${listCell(m)}</td>
+      <td class="num hide-sm">${m.picks}</td></tr>`).join('');
+
+    const reach = u.pushConfigured
+      ? `<div class="small" style="margin-top:8px">${reachable} of ${u.managers.length} can be reached by notification.${reachable < u.managers.length ? ' The rest will need a text on draft night.' : ''}</div>`
+      : '<div class="small" style="margin-top:8px">Notifications are not set up on the server yet.</div>';
+    const chase = `<div class="notice">${notReady.length
+      ? `<b>Worth chasing before draft night</b>${notReady.map((m) => `<div>${esc(m.name)} ${esc(blockers(m).join(' and '))}.</div>`).join('')}`
+      : '<b>Everyone has a PIN and has opened the app.</b>'}${reach}</div>`;
+
+    const others = u.others.length
+      ? `<details class="card disclose"><summary><span class="d-title">Other people</span><span class="d-sum">${u.others.length}</span>
+          <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></summary>
+        <p class="d-note">People who have used the app but are not in this tournament.</p>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Last here</th><th class="num">Visits</th></tr></thead><tbody>
+        ${u.others.map((o) => `<tr><td>${esc(o.name)}</td><td>${esc(ago(new Date(o.lastSeen).toISOString()))}</td><td class="num">${o.visits}</td></tr>`).join('')}
+        </tbody></table></div></details>`
+      : '';
+
+    $('#uBody').outerHTML = `<div id="uBody" class="stack">
+      ${chase}
+      <section class="card"><div class="table-wrap"><table class="usage">
+        <thead><tr><th>Manager</th><th>Last here</th><th class="num hide-sm">Visits</th><th>PIN</th><th class="hide-sm">Notifications</th><th class="hide-sm">Draft list</th><th class="num hide-sm">Picks</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <p class="tiny muted pad" style="padding-top:0">A visit is a stretch of use with at least half an hour since the last one. Nothing is recorded beyond these counters, and only you can see this page.</p>
+      </section>
+      ${others}</div>`;
+  };
+  guard(draw);
+  every(() => draw().catch(() => {}), 60_000);
+}
+
 async function renderAdminHome() {
   await loadIndex();
-  app.innerHTML = `<div class="hero"><div><h1>Admin</h1></div><div class="row"><a class="btn" href="#/admin/winners">Edit past winners</a><a class="btn primary" href="#/admin/new">Create a new draft</a><button class="btn sm" id="logout">Log out</button></div></div>
+  app.innerHTML = `<div class="hero"><div><h1>Admin</h1></div><div class="row"><a class="btn" href="#/admin/usage">Usage</a><a class="btn" href="#/admin/winners">Edit past winners</a><a class="btn primary" href="#/admin/new">Create a new draft</a><button class="btn sm" id="logout">Log out</button></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Tournament</th><th>Status</th><th></th><th></th></tr></thead><tbody>
     ${index.drafts.map((d) => `<tr><td><b>${esc(d.name)}</b>${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
       <td class="num">${d.id === index.currentId ? '' : `<button class="btn sm" data-current="${esc(d.id)}">Show on home page</button>`}</td>
@@ -1621,7 +1740,7 @@ async function renderCreate() {
         <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" checked /> and ties</span></label>
         <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" checked /> This event has a cut</span></label>
       </div>
-      <p class="tiny muted" style="margin:-6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
+      <p class="tiny muted" style="margin:6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
       <button class="btn primary" style="justify-content:center">Create draft</button>
     </section>
   </form>`;
@@ -1791,7 +1910,7 @@ async function renderManage(id) {
           <label class="field">Cut: top<input name="cutTop" type="number" min="1" value="${d.settings.cut?.top ?? 65}" /></label>
           <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" ${d.settings.cut?.ties !== false ? 'checked' : ''} /> and ties</span></label>
           <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" ${d.settings.hasCut === false ? '' : 'checked'} /> This event has a cut</span></label></div>
-          <p class="tiny muted" style="margin:-6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
+          <p class="tiny muted" style="margin:6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
           <button class="btn sm primary">Save details</button>
         </form>
       </section>

@@ -1,7 +1,7 @@
-Update 28: auto draft, notifications, account page, draft order record,
-           events with no cut, and loading placeholders
+Update 31: auto draft, notifications, account page, usage page, draft order
+           record, who is in the draft room, pause button, no-cut events
 
-This replaces updates 25, 26 and 27. It is everything that has changed since
+This replaces updates 25 through 30. It is everything that has changed since
 what is live on the site right now, so upload this one and ignore the earlier
 zips whether or not you got to them.
 
@@ -20,7 +20,9 @@ WHAT TO UPLOAD (GitHub web UI, same as always)
   test/autodraft.test.mjs  new file, goes in test/
   test/nocut.test.mjs      new file, goes in test/
   test/order.test.mjs      new file, goes in test/
+  test/presence.test.mjs   new file, goes in test/
   test/push.test.mjs       new file, goes in test/
+  test/usage.test.mjs      new file, goes in test/
   test/fixtures/           new folder with two files, goes in test/
 
 package.json and package-lock.json both have to go up, and they have to go up
@@ -156,7 +158,74 @@ Math.random. It costs nothing and removes the one technical objection anyone
 could raise.
 
 
-7. LOADING PLACEHOLDERS
+7. WHO IS IN THE DRAFT ROOM
+
+A small green dot next to a manager's name at the top of the draft board when
+they have the app open, and a count above the board reading "4 of 8 here".
+
+It rides on the poll the Draft tab already makes every couple of seconds, so it
+costs no extra requests and no extra credits. One person's timestamp is only
+rewritten every 20 seconds at most, however often they poll.
+
+Someone counts as here if the app has checked in within the last 50 seconds.
+Polling pauses when a phone locks or the app goes to the background, so the dot
+goes out when someone actually puts their phone down, which is the useful
+reading of it. The dots only appear before and during a draft.
+
+
+8. PAUSE FROM THE DRAFT TAB
+
+Pause now sits in the clock banner next to Nudge and Undo, so you can stop the
+draft from the page you are already on instead of going to the admin page. When
+it is paused the banner turns into Start again.
+
+The wording changed too. Pausing used to put everyone back on "Draft hasn't
+started. The admin will open the draft when everyone is ready", which with
+forty picks on the board reads like the app lost the draft. It now says "Draft
+paused", tells them how many picks are safe, and the status pill says Paused
+instead of Setting up. A draft that genuinely has not begun still reads the old
+way, and gets a Start draft button for you.
+
+Starting a paused draft again no longer tells everyone "the draft is starting"
+a second time. Only whoever is on the clock, and whoever is up next, hear
+anything.
+
+
+9. USAGE PAGE
+
+A Usage button on the admin home page. It answers the question you are actually
+asking the week before a draft: who is going to be a problem on the night.
+
+The top is a chase list, and it only flags things that would genuinely stop
+someone drafting: no PIN, locked out, never opened the app. Notifications get a
+count instead of a warning, since they are a nice to have rather than a
+blocker: "3 of 8 can be reached by notification."
+
+The table shows, for each manager:
+  - Last here, and how many visits. A visit is a stretch of use with at least
+    half an hour since the last one, so twenty refreshes is not twenty visits.
+  - PIN: set or not, locked out, and how many wrong tries so far.
+  - Notifications: how many devices, and which alerts they have switched off.
+  - Draft list: how many golfers starred, and whether auto draft is on. This is
+    the one that tells you who is actually prepared.
+  - Picks made.
+
+Rows with a real problem get a red bar. There is also a collapsed "Other
+people" section for anyone who has used the app but is not in the current
+tournament, so a name does not vanish when the roster changes next year.
+
+Cost: it rides on the page load the app already makes, so no extra requests,
+and one person's record is rewritten at most once a minute however much they
+click.
+
+What it stores: a name, when they were last here, a visit count, and when they
+first showed up. Nothing about what they looked at. Admin only.
+
+It starts counting the day you deploy it, so expect it to say "never" for
+everybody at first and fill in as people open the app.
+
+
+10. LOADING PLACEHOLDERS
 
 Tapping a tab now lights up that tab straight away and shows grey placeholder
 bars in the shape of the page that is coming. Before this the old page sat
@@ -167,7 +236,7 @@ quick hop between tabs does not flash grey at you. The tournament name stays on
 screen rather than being replaced by a grey bar.
 
 
-8. SMALL FIXES
+11. SMALL FIXES
 
   - The draft page no longer throws a console error if its background refresh
     lands after you have already navigated away.
@@ -175,11 +244,20 @@ screen rather than being replaced by a grey bar.
   - Service worker cache version bumped to v3, so phones with the app on the
     home screen pick up this release cleanly.
   - npm test now runs the whole suite instead of two files.
+  - The Cut tab no longer reappears on Past Winners and Admin for a tournament
+    with no cut. Those pages only had the summary from your tournament list,
+    which said nothing about the cut, so they assumed every tournament had one.
+    The list now carries it, and one piece of code decides the tab everywhere.
+  - The tick boxes on the admin page are bigger and coloured, so on the dark
+    theme you can tell a ticked one from an empty one at a glance.
+  - The colour key on Standings moved below the team cards instead of sitting
+    between them and the table. It explains the team cards, so it reads better
+    under them.
 
 
 TESTS
 
-  node --test test/*.test.mjs      69 passing
+  node --test test/*.test.mjs      87 passing
 
 The notification tests run the real send path against a stand-in push service,
 which is what the self-signed certificate in test/fixtures is for. It is only

@@ -146,3 +146,25 @@ test('signing a device out leaves the other one alone', async () => {
   const cody = await push('Cody', '2222', { action: 'state' });
   assert.equal(cody.data.devices, 1);
 });
+
+test('starting a paused draft again does not re-announce it to everyone', async () => {
+  // Give all three a device, so a genuine start would be three announcements plus the clock.
+  for (const n of ['Walker', 'Cody', 'Pete']) {
+    const pin = { Walker: '1111', Cody: '2222', Pete: '3333' }[n];
+    await push(n, pin, { action: 'subscribe', subscription: fakeDevice(`${n.toLowerCase()}-again`) });
+  }
+  await call('POST', `/admin/draft/${d.id}/status`, { status: 'drafting' }, true);
+  const live = (await call('GET', `/draft/${d.id}`)).data;
+  await call('POST', `/draft/${d.id}/pick`, { managerId: live.onClock.managerId, golferKey: live.field[0].key }, true);
+  const paused = (await call('POST', `/admin/draft/${d.id}/status`, { status: 'setup' }, true)).data;
+  assert.ok(paused.picks.length > 0, 'this is a pause, not a fresh draft');
+
+  hits.length = 0;
+  const back = (await call('POST', `/admin/draft/${d.id}/status`, { status: 'drafting' }, true)).data;
+  const onClock = back.managers.find((m) => m.id === back.onClock.managerId).name.toLowerCase();
+  const paths = pathsHit();
+  assert.ok(paths.includes(`/push/${onClock}-again`), 'whoever is up is told it is their turn');
+  // Some of them have two devices, so count people rather than requests.
+  const told = new Set(paths.map((p) => p.split('/')[2].split('-')[0]));
+  assert.equal(told.size, 2, 'just the clock and the one up next, not an announcement to the room');
+});

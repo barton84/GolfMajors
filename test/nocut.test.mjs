@@ -65,3 +65,17 @@ test('the setting sticks, keeps the cut numbers, and the Cut route answers diffe
   assert.equal(cut.data.available, false);
   assert.ok(!('lines' in cut.data), 'and no projected cutline comes back');
 });
+
+test('the tournament list says whether each one has a cut, so other pages know', async () => {
+  const call = async (method, path, body, token) => {
+    const h = { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) };
+    const res = await handle(new Request(`http://x/api${path}`, { method, headers: h, body: body ? JSON.stringify(body) : undefined }));
+    return { status: res.status, data: await res.json() };
+  };
+  const token = (await call('POST', '/admin/login', { password: 'pw' })).data.token;
+  const withCut = (await call('POST', '/admin/drafts', { year: 2028, major: 'The Masters', managers: [{ name: 'A' }, { name: 'B' }] }, token)).data;
+  const without = (await call('POST', '/admin/drafts', { year: 2028, major: 'Other', name: 'No Cut Invitational', managers: [{ name: 'A' }, { name: 'B' }], settings: { hasCut: false } }, token)).data;
+  const list = (await call('GET', '/drafts')).data.drafts;
+  assert.equal(list.find((x) => x.id === withCut.id).hasCut, true);
+  assert.equal(list.find((x) => x.id === without.id).hasCut, false);
+});
