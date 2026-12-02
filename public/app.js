@@ -12,11 +12,19 @@ const store = {
 const adminToken = () => store.get('adminToken');
 const isAdmin = () => !!adminToken();
 
+// The last answer from every read, so moving between tabs can draw straight away and then
+// quietly correct itself when the fresh data lands. Nothing here is persisted.
+const seen = new Map();
+const peek = (path) => seen.get(path) || null;
+const forget = (match) => { for (const k of seen.keys()) if (k.includes(match)) seen.delete(k); };
+
 async function api(method, path, body) {
   const headers = { 'content-type': 'application/json' };
   if (adminToken()) headers.authorization = `Bearer ${adminToken()}`;
   const res = await fetch(`/api${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
+  if (method === 'GET' && res.ok) seen.set(path, data);
+  else if (method !== 'GET') forget('/draft/');   // anything we changed, re-read for real
   if (data && data.offline) offlineSince = data.cachedAt || offlineSince;
   else if (method === 'GET' && res.ok) offlineSince = null;
   if (res.status === 401 && path.startsWith('/admin') && path !== '/admin/login') {
@@ -110,6 +118,12 @@ function mgrColor(draft, managerId) {
   return m.color ? [m.color, m.colorText || '#fff'] : PALETTE[i % PALETTE.length];
 }
 const mgrDot = (draft, id) => `<i class="mdot" style="background:${mgrColor(draft, id)[0]}"></i>`;
+// Two letters, so Chase and Cody don't both come out as C.
+const initials = (name) => {
+  const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return '?';
+  return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
+};
 const fmtSalary = (n) => `$${Number(n).toLocaleString('en-US')}`;
 const statusLabel = { setup: 'Setting up', drafting: 'Drafting', live: 'Live', final: 'Final' };
 
@@ -173,6 +187,26 @@ const NAV_ICON = {
 };
 const MORE_VIEWS = ['rules', 'history', 'admin', 'account'];
 
+// Park the pill over whichever tab is active. Measured rather than calculated, so it stays
+// right whatever the tab count or the phone width.
+function moveNavPill(animate = true) {
+  const nav = $('#bottomnav');
+  const pill = nav && $('.navpill', nav);
+  const on = nav && $('a.on', nav);
+  if (!pill) return;
+  if (!on) { pill.style.opacity = '0'; return; }
+  const n = nav.getBoundingClientRect();
+  const r = on.getBoundingClientRect();
+  pill.style.transition = animate && pill.dataset.placed ? '' : 'none';
+  pill.style.width = `${r.width}px`;
+  pill.style.height = `${r.height}px`;
+  pill.style.transform = `translateX(${r.left - n.left}px)`;
+  pill.style.opacity = '1';
+  pill.dataset.placed = '1';
+  if (!animate) requestAnimationFrame(() => { pill.style.transition = ''; });
+}
+addEventListener('resize', () => moveNavPill(false));
+
 function hasCutTab(draft) {
   if (!draft) return true;
   if (draft.settings) return draft.settings.hasCut !== false;
@@ -183,6 +217,7 @@ function hasCutTab(draft) {
 }
 
 function setTabs(draft, active) {
+  if (active === 'room') active = 'draft';
   const t = $('#tabs');
   const links = [];
   if (draft) {
@@ -210,9 +245,12 @@ function drawBottomNav(draft, active) {
     ...(hasCutTab(draft) ? [['cut', `${base}/cut`, 'Cut']] : []),
     ['field', `${base}/field`, 'Field'],
   ];
-  nav.innerHTML = items.map(([k, href, label]) =>
+  // One pill slides between the tabs rather than each tab painting its own background, so the
+  // selection travels with the tap instead of blinking from one place to another.
+  nav.innerHTML = '<span class="navpill" aria-hidden="true"></span>' + items.map(([k, href, label]) =>
     `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
     `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
+  moveNavPill();
   // While a page is still loading the tab bar is built from a stub, which has no managers on it.
   // Use the last fully loaded tournament in that case, and ignore the tap if there isn't one.
   $('#moreTab').onclick = (e) => {
@@ -225,6 +263,8 @@ function drawBottomNav(draft, active) {
 async function route() {
   clearTimers();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  // The draft room is a page of its own: no top bar, no tab bar, nothing but the draft.
+  document.body.classList.toggle('in-room', parts[0] === 'd' && parts[2] === 'room');
   window.scrollTo({ top: 0, behavior: 'instant' });
   startPending(parts);
   try {
@@ -248,19 +288,27 @@ async function route() {
     }
     if (parts[0] === 'd' && parts[1]) {
       const who = store.get('me')?.name;
-      const [draft] = await Promise.all([api('GET', `/draft/${parts[1]}${who ? `?who=${encodeURIComponent(who)}` : ''}`), loadIndex()]);
+      const url = `/draft/${parts[1]}${who ? `?who=${encodeURIComponent(who)}` : ''}`;
+      // A tab you have opened before draws from what we already know, with no waiting and no
+      // grey bars, then quietly corrects itself if the server has moved on.
+      const known = peek(url);
+      if (known) {
+        cancelPending();
+        loadedDraft = known;
+        showView(known, parts[2]);
+        loadIndex().catch(() => {});
+        const sig = (d) => `${d.updatedAt}|${d.picks.length}|${d.status}`;
+        api('GET', url).then((fresh) => {
+          if (location.hash.replace(/^#\/?/, '').split('/')[1] !== parts[1]) return;
+          loadedDraft = fresh;
+          if (sig(fresh) !== sig(known)) showView(fresh, parts[2]);
+        }).catch(() => {});
+        return;
+      }
+      const [draft] = await Promise.all([api('GET', url), loadIndex()]);
       cancelPending();
       loadedDraft = draft;
-      let view = parts[2];
-      if (!view) view = draft.status === 'setup' || draft.status === 'drafting' ? 'draft' : 'leaderboard';
-      setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
-      if (view === 'draft') return renderDraftRoom(draft);
-      if (view === 'leaderboard') return renderLeaderboard(draft);
-      if (view === 'cut') return draft.settings?.hasCut === false ? go(`#/d/${draft.id}/leaderboard`, true) : renderCut(draft);
-      if (view === 'field') return renderField(draft);
-      if (view === 'sidebet') return go(`#/d/${draft.id}/leaderboard`, true);
-      if (view === 'rules') return renderRules(draft);
-      if (view === 'account') return renderAccount(draft);
+      return showView(draft, parts[2]);
     }
     cancelPending();
     app.innerHTML = '<div class="card pad">Page not found. <a href="#/">Go home</a></div>';
@@ -269,6 +317,33 @@ async function route() {
     app.innerHTML = `<div class="notice bad">${esc(e.message)}</div><p><a href="#/">Back to home</a></p>`;
   }
 }
+let lastView = null;
+function showView(draft, want) {
+  const live = draft.status === 'setup' || draft.status === 'drafting';
+  const view = want || (live ? 'draft' : 'leaderboard');
+  const cameFromRoom = lastView === 'room';
+  if (view !== lastView) { app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap'); }
+  lastView = view;
+  setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
+  clearTimers();
+  if (view === 'room') return renderDraftRoom(draft);
+  if (view === 'draft') {
+    // The Draft tab is the lobby. Go into the room and stay there, and that is where the tab
+    // puts you next time, until you leave the room. Backing out with the phone's own gesture
+    // counts as leaving, otherwise back would put you straight back in.
+    if (cameFromRoom) store.del(`inroom:${draft.id}`);
+    else if (live && store.get(`inroom:${draft.id}`)) return go(`#/d/${draft.id}/room`, true);
+    return renderLobby(draft);
+  }
+  if (view === 'leaderboard') return renderLeaderboard(draft);
+  if (view === 'cut') return draft.settings?.hasCut === false ? go(`#/d/${draft.id}/leaderboard`, true) : renderCut(draft);
+  if (view === 'field') return renderField(draft);
+  if (view === 'sidebet') return go(`#/d/${draft.id}/leaderboard`, true);
+  if (view === 'rules') return renderRules(draft);
+  if (view === 'account') return renderAccount(draft);
+  app.innerHTML = '<div class="card pad">Page not found. <a href="#/">Go home</a></div>';
+}
+
 function go(hash, replace) {
   if (replace) { history.replaceState(null, '', hash); route(); } else location.hash = hash;
 }
@@ -310,8 +385,198 @@ function forgetMe(draftId) {
 }
 const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || '?';
 
+const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
+
+// The draft panel rests at one of three heights, and drags between them. Peek leaves the board
+// in full view; half is the normal working height; full is for scanning the field.
+const SHEET_STOPS = [0.18, 0.56, 0.92];
+let sheetAt = 1;
+const sheetStop = () => sheetAt;
+function openSheet(i, animate = true) {
+  const el = $('#dsheet');
+  if (!el) return;
+  sheetAt = Math.max(0, Math.min(SHEET_STOPS.length - 1, i));
+  el.classList.toggle('no-anim', !animate);
+  el.style.setProperty('--ds-h', `${Math.round(SHEET_STOPS[sheetAt] * 100)}svh`);
+  el.dataset.stop = sheetAt;
+  if (!animate) requestAnimationFrame(() => el.classList.remove('no-anim'));
+}
+// Dragging the handle moves the panel with your finger and then settles on the nearest stop.
+function makeSheetDraggable(el, grab) {
+  let startY = 0, startH = 0, dragging = false, moved = false;
+  const h = () => el.getBoundingClientRect().height;
+  grab.addEventListener('pointerdown', (e) => {
+    dragging = true; moved = false; startY = e.clientY; startH = h();
+    el.classList.add('dragging');
+  });
+  grab.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dy = startY - e.clientY;
+    if (Math.abs(dy) > 4) { moved = true; if (!grab.hasPointerCapture(e.pointerId)) grab.setPointerCapture(e.pointerId); }
+    if (!moved) return;
+    const px = Math.max(90, Math.min(innerHeight * 0.94, startH + dy));
+    el.style.setProperty('--ds-h', `${Math.round(px)}px`);
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    el.classList.remove('dragging');
+    if (!moved) { openSheet(sheetAt === SHEET_STOPS.length - 1 ? 0 : sheetAt + 1); return; }
+    const frac = h() / innerHeight;
+    let best = 0;
+    SHEET_STOPS.forEach((v, i) => { if (Math.abs(v - frac) < Math.abs(SHEET_STOPS[best] - frac)) best = i; });
+    openSheet(best);
+  };
+  grab.addEventListener('pointerup', end);
+  grab.addEventListener('pointercancel', end);
+}
+
 // Buttons sitting on the coloured clock banner, which needs its own contrast.
 const GHOST = 'style="background:rgba(255,255,255,.15);color:inherit;border-color:rgba(255,255,255,.4)"';
+
+// ---------- the lobby ----------
+// What the Draft tab shows before you go in: where the draft stands, how the game is scored,
+// who picks when, and one button into the room. The same page after the draft, with the teams
+// filled in. Presence is deliberately not reported from here, so a green dot means someone is
+// actually in the room.
+function renderLobby(draft) {
+  let state = draft;
+  app.innerHTML = `
+    <div class="hero">
+      <div><h1>${esc(draft.name)}</h1><div class="meta" id="lMeta"></div></div>
+      <div class="row" id="whoami"></div>
+    </div>
+    <div class="lobby stack" id="lobby"></div>`;
+
+  const enter = () => { store.set(`inroom:${state.id}`, 1); go(`#/d/${state.id}/room`); };
+
+  function drawWho() {
+    const m = me(state);
+    $('#whoami').innerHTML = m
+      ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><a class="btn sm" href="#/d/${state.id}/account">Account</a><button class="btn sm" id="notMe">Switch</button>`
+      : `<button class="btn primary" id="iAm">Manager Login</button>`;
+    if ($('#notMe')) $('#notMe').onclick = () => { forgetMe(state.id); draw(); };
+    if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(draw);
+  }
+
+  function draw() {
+    if (!$('#lobby')) return;
+    drawWho();
+    const s = state.settings;
+    const m = me(state);
+    const c = state.onClock;
+    const live = state.status === 'drafting';
+    const paused = state.status === 'setup' && state.picks.length > 0;
+    const open = state.status === 'setup' || live;      // draft night, one way or another
+    const done = !open;
+    const mine = !!(c && m && m.managerId === c.managerId);
+    const present = new Set(state.present || []);
+    const subs = Math.max(0, s.rounds - s.starters);
+    const byMgr = (id) => state.picks.filter((p) => p.managerId === id).sort((a, b) => a.round - b.round);
+
+    $('#lMeta').innerHTML = [
+      `<span class="pill ${live ? 'live' : ''}">${live ? 'Draft is live' : paused ? 'Paused' : done ? 'Draft complete' : 'Not started'}</span>`,
+      `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`,
+      `<span class="pill">${state.managers.length} managers</span>`,
+    ].join('');
+
+    const headline = live
+      ? (mine ? "You're on the clock" : c ? `On the clock: ${mgrName(state, c.managerId)}` : 'Draft is live')
+      : paused ? 'Draft paused' : done ? 'The draft is done' : 'The draft has not started';
+    const note = live
+      ? (c ? `Round ${c.round}, pick ${c.pick}${c.round > s.starters ? ', a substitute round' : ''}.${mine ? ' Go in and take your golfer.' : ''}` : '')
+      : paused ? `${state.picks.length} picks are safe. The admin is sorting something out and will start it again shortly.`
+        : done ? 'The board is final. Go in to look back over it, round by round.'
+          : 'Go in now and line up the golfers you want. Your queue is private, and the app can draft from it for you when your turn comes around.';
+    const label = done ? 'View the draft board' : mine ? 'Make your pick' : 'Enter the draft room';
+    const here = open
+      ? `<div class="lob-here">${present.size
+        ? `<i class="here"></i>${present.size} of ${state.managers.length} in the room right now`
+        : 'Nobody is in the room yet.'}</div>`
+      : '';
+    const adminRow = isAdmin() && open
+      ? `<div class="row" style="gap:8px">${live
+        ? `<button class="btn sm" id="pauseDraft" ${GHOST}>Pause the draft</button>`
+        : `<button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Start again' : 'Start the draft'}</button>`}</div>`
+      : '';
+
+    const fmt = [
+      ['Rounds drafted', `${s.rounds}`],
+      ['Golfers who play', `${s.starters}`],
+      ['Scores that count', `Best ${s.counting} of ${s.starters}`],
+      ['Substitute rounds', subs ? `${subs}` : 'None'],
+      ['Missed round', `Counts as ${s.penalty}`],
+      ['Cut', s.hasCut === false ? 'No cut' : `Top ${s.cut?.top ?? 65}${s.cut?.ties !== false ? ' and ties' : ''}`],
+    ];
+
+    const teams = done && state.picks.length
+      ? `<section class="card pad stack">
+          <h2 class="lob-h">Teams</h2>
+          ${state.order.map((id) => {
+            const picks = byMgr(id);
+            return `<div class="lob-team ${m && m.managerId === id ? 'me' : ''}">
+              <div class="lob-tn">${mgrDot(state, id)}${esc(mgrName(state, id))}</div>
+              <div class="small muted">${picks.length ? picks.map((p) => `${esc(p.name)}${p.round > s.starters ? ' <i>sub</i>' : ''}`).join(' &middot; ') : 'Nothing drafted'}</div>
+            </div>`;
+          }).join('')}
+        </section>`
+      : '';
+
+    $('#lobby').innerHTML = `
+      <section class="card pad lob-enter ${mine ? 'me' : ''}">
+        <div class="lob-big">${esc(headline)}</div>
+        ${note ? `<div class="small muted">${note}</div>` : ''}
+        <div class="row" style="gap:10px">
+          <button class="btn ${mine ? 'accent' : 'primary'} lob-go" id="enterRoom">${label}</button>
+          ${done ? `<a class="btn lob-go" href="#/d/${state.id}/leaderboard" ${GHOST}>Standings</a>` : ''}
+        </div>
+        ${here}${adminRow}
+      </section>
+      ${teams}
+      <section class="card pad stack">
+        <h2 class="lob-h">Format</h2>
+        <div class="lob-grid">${fmt.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        <p class="tiny muted" style="margin:0">Snake order: 1 to ${state.managers.length}, then ${state.managers.length} back to 1, and so on.</p>
+        <div class="row" style="gap:8px"><a class="btn sm" href="#/d/${state.id}/rules" ${GHOST}>Full rules</a></div>
+      </section>
+      <section class="card pad stack">
+        <h2 class="lob-h">Draft order</h2>
+        <ol class="lob-order">${state.order.map((id, i) => {
+          const [bg, fg] = mgrColor(state, id);
+          const n = byMgr(id).length;
+          const you = m && m.managerId === id;
+          const onNow = c && c.managerId === id;
+          return `<li class="${you ? 'me' : ''} ${onNow ? 'now' : ''}">
+            <span class="lob-av" style="background:${bg};color:${fg}">${i + 1}</span>
+            <span class="lob-nm">${esc(mgrName(state, id))}${you ? '<i>you</i>' : ''}${open && present.has(id) ? '<i class="here" aria-label="in the draft room"></i>' : ''}</span>
+            <span class="lob-n">${onNow && live ? '<b>on the clock</b>' : done || !n ? '' : `${n} of ${s.rounds}`}</span></li>`;
+        }).join('')}</ol>
+        <p class="tiny muted" style="margin:0">${esc(orderNote(state))}</p>
+      </section>`;
+
+    $('#enterRoom').onclick = enter;
+    if ($('#startDraft')) $('#startDraft').onclick = () => guard(async () => {
+      state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'drafting' });
+      toast(paused ? 'Draft is running again.' : 'Draft started.');
+      draw();
+    });
+    if ($('#pauseDraft')) $('#pauseDraft').onclick = () => guard(async () => {
+      state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'setup' });
+      toast('Draft paused. Nobody can pick until you start it again.');
+      draw();
+    });
+  }
+
+  draw();
+  let lastSig = '';
+  every(async () => {
+    try {
+      const d = await api('GET', `/draft/${state.id}`);
+      const sig = `${d.updatedAt}|${d.picks.length}|${d.status}|${(d.present || []).join(',')}`;
+      if (sig !== lastSig) { lastSig = sig; state = d; draw(); }
+    } catch {}
+  }, 4000);
+}
 
 function renderDraftRoom(draft) {
   let state = draft;
@@ -321,37 +586,56 @@ function renderDraftRoom(draft) {
   let watchFor = null;
   let auto = false;   // draft for me from my list
   let view = 'all';
+  let filter = 'avail';           // avail | all | gone
+  let followed = '';              // the cell the board last scrolled itself to
   const adminLists = {}; // managerId -> { pick, keys } for picking on someone's behalf
-  // Once the draft is done the player list has nothing left to do, so phones open on the board.
-  let show = draft.status === 'setup' || draft.status === 'drafting' ? 'players' : 'board';
   app.innerHTML = `
-    <div class="hero">
-      <div><h1>${esc(draft.name)}</h1><div class="meta" id="dMeta"></div></div>
-      <div class="row" id="whoami"></div>
-    </div>
-    <div id="clock"></div>
-    <div class="mobile-tabs"><button class="btn ${show === 'board' ? 'on' : ''}" data-show="board">Draft Board</button><button class="btn ${show === 'players' ? 'on' : ''}" data-show="players">Players</button></div>
-    <div class="draft-layout" data-show="${show}">
-      <section class="card players">
-        <div class="pad" style="padding-bottom:10px">
-          <div class="seg" id="viewSeg"><button type="button" data-view="all" class="on">All golfers</button><button type="button" data-view="mine">My list <span id="watchCount"></span></button></div>
-          <input id="search" type="search" placeholder="Search golfers" style="width:100%;margin-top:10px" autocomplete="off" />
-          <div class="row between tiny muted" style="margin-top:8px"><span id="availCount"></span><label><input type="checkbox" id="hideTaken" checked /> Hide drafted</label></div>
+    <div class="room">
+      <header class="room-bar">
+        <button type="button" class="room-x" id="roomClose" aria-label="Leave the draft room">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div class="room-id"><b>${esc(draft.name)}</b><span id="dMeta"></span></div>
+        <div class="room-right" id="whoami"></div>
+      </header>
+      <div class="room-body">
+        <div id="clock"></div>
+        <div class="draft-layout">
+          <section class="board-pane"><div class="tb-wrap" id="board"></div></section>
+          <section class="card players draftsheet" id="dsheet">
+            <button type="button" class="ds-grab" id="dsGrab" aria-label="Resize the panel"></button>
+            <div class="seg ds-seg" id="viewSeg">
+              <button type="button" data-view="all" class="on">Players</button>
+              <button type="button" data-view="mine">Queue <span id="watchCount"></span></button>
+              <button type="button" data-view="team">Team</button>
+            </div>
+            <div class="ds-filters" id="dsFilters">
+              <button type="button" class="ds-search" id="searchBtn" aria-label="Search golfers">${SEARCH_ICON}</button>
+              <input id="search" type="search" placeholder="Search golfers" autocomplete="off" hidden />
+              <div class="ds-pills" id="dsPills"></div>
+            </div>
+            <div class="list" id="plist"></div>
+          </section>
         </div>
-        <div class="list" id="plist"></div>
-      </section>
-      <section class="card board-pane"><div class="board-note tiny muted" id="orderWhy"></div><div class="table-wrap" id="board"></div></section>
+      </div>
     </div>`;
 
-  $$('.mobile-tabs .btn').forEach((b) => (b.onclick = () => {
-    show = b.dataset.show;
-    $('.draft-layout').dataset.show = show;
-    $$('.mobile-tabs .btn').forEach((x) => x.classList.toggle('on', x.dataset.show === show));
-  }));
+  // Leaving the room puts you back in the lobby, and keeps you there next time.
+  $('#roomClose').onclick = () => { store.del(`inroom:${state.id}`); go(`#/d/${state.id}/draft`); };
+
+  openSheet(draft.status === 'setup' || draft.status === 'drafting' ? 1 : 0, false);
+  makeSheetDraggable($('#dsheet'), $('#dsGrab'));
   $('#search').oninput = (e) => { search = e.target.value.toLowerCase(); drawPlayers(); };
+  $('#searchBtn').onclick = () => {
+    const box = $('#search');
+    box.hidden = !box.hidden;
+    $('#dsFilters').classList.toggle('searching', !box.hidden);
+    if (box.hidden) { box.value = ''; search = ''; drawPlayers(); } else { box.focus(); openSheet(2); }
+  };
   $$('#viewSeg button').forEach((b) => (b.onclick = () => {
     view = b.dataset.view;
     $$('#viewSeg button').forEach((x) => x.classList.toggle('on', x === b));
+    openSheet(Math.max(1, sheetStop()));
     drawPlayers();
   }));
 
@@ -422,23 +706,35 @@ function renderDraftRoom(draft) {
     const k = (keys || []).find((x) => !taken.has(x));
     return k ? state.field.find((g) => g.key === k) : null;
   };
-  $('#hideTaken').onchange = drawPlayers;
 
+  // The room bar has no space for a name and two buttons, so signed in is an initialled chip
+  // that opens the Account page, and signed out is a single button.
   function drawWho() {
     const m = me(state);
-    $('#whoami').innerHTML = m
-      ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><a class="btn sm" href="#/d/${state.id}/account">Account</a><button class="btn sm" id="notMe">Switch</button>`
-      : `<button class="btn primary" id="iAm">Manager Login</button>`;
-    if ($('#notMe')) $('#notMe').onclick = () => { forgetMe(state.id); watch = null; watchFor = null; drawAll(); };
-    if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(drawAll);
+    if (!$('#whoami')) return;
+    if (m) {
+      const [bg, fg] = mgrColor(state, m.managerId);
+      $('#whoami').innerHTML = `<a class="room-me" href="#/d/${state.id}/account" style="background:${bg};color:${fg}" title="${esc(mgrName(state, m.managerId))}" aria-label="You are ${esc(mgrName(state, m.managerId))}">${esc(initials(mgrName(state, m.managerId)))}</a>`;
+    } else {
+      $('#whoami').innerHTML = `<button class="btn sm primary" id="iAm">Sign in</button>`;
+      $('#iAm').onclick = () => identify(state).then(drawAll);
+    }
   }
   function drawClock() {
     if (!$('#clock')) return;      // the user has navigated away
     const c = state.onClock;
     const m = me(state);
-    const label = state.status === 'setup' && state.picks.length ? 'Paused' : statusLabel[state.status];
-    const meta = [`<span class="pill ${state.status === 'drafting' ? 'live' : ''}">${label}</span>`, `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`];
-    $('#dMeta').innerHTML = meta.join('');
+    // One quiet line under the tournament name: where the draft is up to, and how many of us
+    // are in here.
+    const present = new Set(state.present || []);
+    const liveDraft = state.status === 'setup' || state.status === 'drafting';
+    const bits = [];
+    if (state.status === 'setup') bits.push(state.picks.length ? 'Paused' : 'Not started');
+    else if (!liveDraft) bits.push('Complete');
+    if (c && state.status === 'drafting') bits.push(`Round ${c.round}, pick ${c.pick}`);
+    bits.push(`${state.picks.length} of ${state.totalPicks} picks`);
+    if (liveDraft && present.size) bits.push(`<i class="here"></i>${present.size} of ${state.managers.length} here`);
+    if ($('#dMeta')) $('#dMeta').innerHTML = bits.join(' &middot; ');
     const el = $('#clock');
     if (state.status === 'setup') {
       // Picks already on the board means this is a pause, not a draft that has yet to begin.
@@ -490,88 +786,168 @@ function renderDraftRoom(draft) {
     }
   }
   function drawPlayers() {
-    if (!$('#plist') || !$('#hideTaken')) return;
+    const list = $('#plist');
+    if (!list) return;
     const taken = new Map(state.picks.map((p) => [p.key, p]));
-    const hide = $('#hideTaken').checked;
     const c = state.onClock;
     const m = me(state);
     const canPick = c && (isAdmin() || (m && m.managerId === c.managerId));
     const starred = new Set(watch || []);
     const canStar = !!m && !!watch && state.status !== 'final';
-    const avail = (watch || []).filter((k) => !taken.has(k)).length;
-    $('#watchCount').textContent = watch && watch.length ? `(${avail})` : '';
-    $('#availCount').textContent = `${state.field.length - taken.size} available`;
-    const matches = (g) => (!hide || !taken.has(g.key)) && (!search || g.name.toLowerCase().includes(search));
-    const star = (g) => (canStar ? `<button type="button" class="star ${starred.has(g.key) ? 'on' : ''}" data-star="${esc(g.key)}" title="${starred.has(g.key) ? 'Remove from my list' : 'Add to my list'}" aria-label="${starred.has(g.key) ? 'Remove from my list' : 'Add to my list'}">${starred.has(g.key) ? '&#9733;' : '&#9734;'}</button>` : '');
+    const left = (watch || []).filter((k) => !taken.has(k)).length;
+    $('#watchCount').textContent = watch && watch.length ? `(${left})` : '';
+
+    // The counts live on the pills, the way the positions do on a football draft board.
+    const availN = state.field.length - taken.size;
+    $('#dsFilters').hidden = view !== 'all';
+    if (view === 'all') {
+      $('#dsPills').innerHTML = [
+        ['avail', 'Available', availN],
+        ['all', 'All', state.field.length],
+        ['gone', 'Drafted', taken.size],
+      ].map(([k, label, n]) => `<button type="button" class="ds-pill ${filter === k ? 'on' : ''}" data-filter="${k}"><b>${label}</b><span>${n}</span></button>`).join('');
+      $$('#dsPills [data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; drawPlayers(); }));
+    }
+
+    const matchSearch = (g) => !search || g.name.toLowerCase().includes(search);
+    const star = (g) => (canStar ? `<button type="button" class="star ${starred.has(g.key) ? 'on' : ''}" data-star="${esc(g.key)}" aria-label="${starred.has(g.key) ? 'Remove from my queue' : 'Add to my queue'}">${starred.has(g.key) ? '&#9733;' : '&#9734;'}</button>` : '');
+    // Right-hand side of a row: the Draft button, or who took him and in which round.
     const action = (g) => {
       const t = taken.get(g.key);
-      return t ? `<span class="tiny muted">${esc(mgrName(state, t.managerId))} R${t.round}</span>` : `<button class="btn sm ${canPick ? 'primary' : ''}" data-pick="${esc(g.key)}" ${canPick ? '' : 'disabled'}>Draft</button>`;
+      if (!t) return `<button class="btn sm ${canPick ? 'primary' : ''} ds-draft" data-pick="${esc(g.key)}" ${canPick ? '' : 'disabled'}>Draft</button>`;
+      const [bg, fg] = mgrColor(state, t.managerId);
+      return `<span class="tookby" style="background:${bg};color:${fg}">${esc(mgrName(state, t.managerId))}<b>R${t.round}</b></span>`;
     };
-    const info = (g) => `<span class="nm">${esc(g.name)}${g.teeTime ? `<div class="tiny muted">${esc(fmtTee(g.teeTime))}</div>` : ''}</span>
-      ${state.showSalaries !== false && g.salary ? `<span class="sal">${fmtSalary(g.salary)}</span>` : ''}`;
+    // Under the name: Thursday tee time and the DraftKings salary, the two things we actually know.
+    const meta = (g) => {
+      const bits = [];
+      if (g.teeTime) bits.push(`<span class="tee">${esc(fmtTee(g.teeTime))}</span>`);
+      if (state.showSalaries !== false && g.salary) bits.push(`<span class="sal">${fmtSalary(g.salary)}</span>`);
+      return bits.length ? `<span class="ds-meta">${bits.join('')}</span>` : '';
+    };
+    const row = (g, n, extra = '') => `<div class="player ds-row ${taken.has(g.key) ? 'gone' : ''}">
+      <span class="ds-n">${n ?? ''}</span>
+      <span class="ds-name"><span class="nm">${esc(g.name)}</span>${meta(g)}</span>
+      ${extra}${star(g)}${action(g)}</div>`;
+    const empty = (text) => `<div class="pad muted small">${text}</div>`;
 
     if (view === 'mine') {
-      if (!m) {
-        $('#plist').innerHTML = `<div class="pad muted small">Log in as a manager to build your list. Star golfers you want, put them in order, and when you're on the clock the top one is a single tap away. Nobody else can see it.</div>`;
-        return;
-      }
-      if (!watch) { $('#plist').innerHTML = `<div class="sk-wrap">${Array.from({ length: 5 }, (_, i) => `<div class="sk" style="width:${[88, 72, 80, 66, 76][i]}%"></div>`).join('')}</div>`; return; }
-      const rows = watch.map((k) => state.field.find((g) => g.key === k)).filter(Boolean).filter(matches);
+      if (!m) { list.innerHTML = empty('Sign in as a manager to build a queue. Star the golfers you want, put them in order, and when your turn comes the top one is a single tap away. Nobody else can see it.'); return; }
+      if (!watch) { list.innerHTML = `<div class="sk-wrap">${Array.from({ length: 4 }, (_, i) => `<div class="sk" style="width:${[88, 72, 80, 66][i]}%"></div>`).join('')}</div>`; return; }
+      const rows = watch.map((k) => state.field.find((g) => g.key === k)).filter(Boolean);
       let rank = 0;
       const autoRow = state.status === 'final' ? '' : `<label class="switchrow">
-        <span><span class="st">Draft for me automatically</span><span class="sd">When your turn comes up, the app takes the top golfer still available on this list. Works with your phone closed.</span></span>
+        <span><span class="st">Draft for me automatically</span><span class="sd">When your turn comes up, the app takes the top golfer still available on this queue. Works with your phone closed.</span></span>
         <input type="checkbox" id="autoDraft" role="switch" ${auto ? 'checked' : ''} ${watch.length ? '' : 'disabled'} />
       </label>`;
-      $('#plist').innerHTML = autoRow + (rows.length
+      list.innerHTML = autoRow + (rows.length
         ? rows.map((g) => {
-            const t = taken.has(g.key);
             const i = watch.indexOf(g.key);
-            return `<div class="player watch-row ${t ? 'gone' : ''}">
-              <span class="wrank">${t ? '' : ++rank}</span>
-              ${info(g)}
-              <span class="reorder"><button type="button" data-up="${esc(g.key)}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">&#9650;</button><button type="button" data-down="${esc(g.key)}" ${i === watch.length - 1 ? 'disabled' : ''} aria-label="Move down">&#9660;</button></span>
-              ${star(g)}${action(g)}
-            </div>`;
+            const moves = `<span class="reorder"><button type="button" data-up="${esc(g.key)}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">&#9650;</button><button type="button" data-down="${esc(g.key)}" ${i === watch.length - 1 ? 'disabled' : ''} aria-label="Move down">&#9660;</button></span>`;
+            return row(g, taken.has(g.key) ? '' : ++rank, moves);
           }).join('')
-        : `<div class="pad muted small">${watch.length ? 'Everyone on your list has been drafted. Uncheck Hide drafted to see them.' : 'Your list is empty. Tap the star next to any golfer on All golfers to add him. Only you can see your list.'}</div>`);
+        : empty('Your queue is empty. Tap the star on any golfer under Players to add him.'));
       if ($('#autoDraft')) $('#autoDraft').onchange = (e) => setAuto(e.target.checked);
+    } else if (view === 'team') {
+      if (!m) { list.innerHTML = empty('Sign in as a manager to see your team.'); return; }
+      const mine = state.picks.filter((p) => p.managerId === m.managerId).sort((a, b) => a.round - b.round);
+      const starters = state.settings.starters;
+      list.innerHTML = mine.length
+        ? mine.map((p) => {
+            const g = state.field.find((f) => f.key === p.key) || p;
+            return `<div class="player ds-row">
+              <span class="ds-n">${p.round > starters ? 'SUB' : p.round}</span>
+              <span class="ds-name"><span class="nm">${esc(p.name)}</span>${meta(g)}</span>
+              <span class="tiny muted">pick ${p.n}</span></div>`;
+          }).join('')
+        : empty(`Nothing drafted yet. Your picks show up here as they happen.`);
     } else {
-      const list = state.field.filter(matches);
-      $('#plist').innerHTML = list.length
-        ? list.map((g) => `<div class="player">${star(g)}${info(g)}${action(g)}</div>`).join('')
-        : `<div class="pad muted">${state.field.length ? 'No golfers match.' : 'The field has not been loaded yet.'}</div>`;
+      const rows = state.field
+        .filter((g) => (filter === 'all' ? true : filter === 'gone' ? taken.has(g.key) : !taken.has(g.key)))
+        .filter(matchSearch);
+      list.innerHTML = rows.length
+        ? rows.map((g, i) => row(g, i + 1)).join('')
+        : empty(state.field.length ? 'No golfers match.' : 'The field has not been loaded yet.');
     }
     $$('#plist [data-pick]').forEach((b) => (b.onclick = () => pick(b.dataset.pick)));
     $$('#plist [data-star]').forEach((b) => (b.onclick = () => toggleWatch(b.dataset.star)));
     $$('#plist [data-up]').forEach((b) => (b.onclick = () => moveWatch(b.dataset.up, -1)));
     $$('#plist [data-down]').forEach((b) => (b.onclick = () => moveWatch(b.dataset.down, 1)));
   }
-  function drawBoard() {
+
+  // The board as tiles: a column per manager in draft order, a row per round, one tile per
+  // pick. The manager row and the round rail stay put while the rest scrolls, so you can
+  // always tell whose column you are looking at.
+  function tileBoard() {
     const n = state.order.length;
-    const rounds = state.settings.rounds;
     const byCell = new Map(state.picks.map((p) => [`${p.round}:${p.managerId}`, p]));
     const m = me(state);
     const c = state.onClock;
     const present = new Set(state.present || []);
     const liveDraft = state.status === 'setup' || state.status === 'drafting';
-    let html = `<table class="board"><thead><tr><th>Rd</th>${state.order.map((id, i) => `<th class="${m && m.managerId === id ? 'me' : ''}">${i + 1}. ${esc(mgrName(state, id))}${liveDraft && present.has(id) ? `<i class="here" title="${esc(mgrName(state, id))} has the draft open" aria-label="in the draft room"></i>` : ''}</th>`).join('')}</tr></thead><tbody>`;
-    for (let r = 1; r <= rounds; r++) {
-      html += `<tr class="${r > state.settings.starters ? 'subround' : ''}"><td class="rd">${r}${r > state.settings.starters ? '<div class="tiny">SUB</div>' : ''}</td>`;
+    // "Scottie Scheffler" in a 92px tile is "S. Scheffler".
+    const shortName = (name) => {
+      const bits = String(name).replace(/\s*\(a\)$/, '').trim().split(/\s+/);
+      return bits.length > 1 ? `${bits[0][0]}. ${bits.slice(1).join(' ')}` : name;
+    };
+    let html = `<div class="tb" style="--cols:${n}"><div class="tb-cnr"></div>`;
+    state.order.forEach((id) => {
+      const [bg, fg] = mgrColor(state, id);
+      const name = mgrName(state, id);
+      html += `<div class="tb-mgr ${m && m.managerId === id ? 'me' : ''}">
+        <span class="tb-av" style="background:${bg};color:${fg}">${esc(initials(name))}</span>
+        <span class="tb-nm">${esc(name)}${liveDraft && present.has(id) ? '<i class="here" aria-label="in the draft room"></i>' : ''}</span></div>`;
+    });
+    for (let r = 1; r <= state.settings.rounds; r++) {
+      const sub = r > state.settings.starters;
+      html += `<div class="tb-rd ${sub ? 'sub' : ''}">${r}${sub ? '<i>sub</i>' : ''}</div>`;
       state.order.forEach((id, slot) => {
         const p = byCell.get(`${r}:${id}`);
         const pickNo = (r - 1) * n + (r % 2 === 1 ? slot : n - 1 - slot) + 1;
         const now = c && c.round === r && c.managerId === id;
-        html += `<td class="${now ? 'now' : ''}">${p ? `${esc(p.name)}` : now ? '<b>On the clock</b>' : ''}<span class="pk">#${pickNo}</span></td>`;
+        const mineCell = m && m.managerId === id;
+        const [bg] = mgrColor(state, id);
+        if (p) {
+          const g = state.field.find((f) => f.key === p.key);
+          html += `<div class="tb-tile took ${mineCell ? 'mine' : ''}" style="--mgr:${bg}">
+            <span class="tb-pk">${pickNo}</span><span class="tb-g">${esc(shortName(p.name))}</span>
+            ${g?.teeTime ? `<span class="tb-tee">${esc(fmtTee(g.teeTime))}</span>` : ''}</div>`;
+        } else if (now) {
+          html += `<div class="tb-tile now"><span class="tb-pk">${pickNo}</span><span class="tb-on">On the clock</span></div>`;
+        } else {
+          html += `<div class="tb-tile open ${mineCell ? 'mine' : ''}" style="--mgr:${bg}"><span class="tb-pk">${pickNo}</span></div>`;
+        }
       });
-      html += '</tr>';
     }
-    $('#board').innerHTML = html + '</tbody></table>';
-    const why = orderNote(state, { short: true });
-    const el = $('#orderWhy');
-    const count = liveDraft && present.size ? `<span class="here-count"><i class="here"></i>${present.size} of ${state.managers.length} here</span>` : '';
-    if (el) el.innerHTML = (why
-      ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4.5 7.5h12M14 5l2.5 2.5L14 10M19.5 16.5h-12M10 14l-2.5 2.5L10 19"/></svg><span>${esc(why)}</span>`
-      : '') + count;
+    return html + '</div>';
+  }
+
+  function drawBoard() {
+    const el = $('#board');
+    if (el) {
+      const keepLeft = el.scrollLeft;
+      const keepTop = el.scrollTop;
+      el.innerHTML = tileBoard();
+      el.scrollLeft = keepLeft;
+      el.scrollTop = keepTop;
+    }
+    const liveDraft = state.status === 'setup' || state.status === 'drafting';
+    // Follow the clock, but only when it moves. Between picks the board stays where you put it.
+    const c = state.onClock;
+    const key = liveDraft && c ? `${c.round}:${c.managerId}` : '';
+    if (el && key && key !== followed) { followed = key; centreOnClock(el); }
+  }
+  // Centre the tile that is up, by moving this one scroller. Nothing else on the page moves.
+  // On a phone the panel floats over the board, so only the strip above it counts as visible.
+  function centreOnClock(box) {
+    if (!box) return;
+    const cur = $('.tb-tile.now', box);
+    if (!cur) return;
+    const here = box.getBoundingClientRect();
+    const sheet = $('#dsheet')?.getBoundingClientRect();
+    const tall = sheet && sheet.top > here.top && sheet.top < here.bottom ? sheet.top - here.top : box.clientHeight;
+    box.scrollLeft = Math.max(0, cur.offsetLeft - (box.clientWidth - cur.offsetWidth) / 2);
+    box.scrollTop = Math.max(0, cur.offsetTop - (tall - cur.offsetHeight) / 2);
   }
   function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
 
@@ -702,9 +1078,9 @@ function renderLeaderboard(draft) {
   app.innerHTML = `<div class="hero"><div><h1>${esc(draft.name)}</h1><div class="meta" id="lbMeta"></div></div>
     <div class="row">${isAdmin() && draft.status !== 'final' ? '<button class="btn sm" id="refresh">Refresh</button>' : ''}</div></div>
     <div id="lbErr"></div><div id="lb">${skeleton(7)}</div>`;
-  const draw = async (force) => {
+  const draw = async (force, pre) => {
     if (!$('#lb')) return;
-    const [lb, cut] = await Promise.all([
+    const [lb, cut] = pre || await Promise.all([
       api('GET', `/draft/${draft.id}/scores${force ? '?refresh=1' : ''}`),
       draft.settings?.hasCut === false ? null : api('GET', `/draft/${draft.id}/cut`).catch(() => null),
     ]);
@@ -811,7 +1187,9 @@ function renderLeaderboard(draft) {
       card.classList.add('flash');
     }));
   };
-  guard(draw);
+  const warm = peek(`/draft/${draft.id}/scores`);
+  if (warm) draw(false, [warm, peek(`/draft/${draft.id}/cut`)]).catch(() => {});
+  guard(() => draw());
   if ($('#refresh')) $('#refresh').onclick = () => guard(async () => { await draw(true); toast('Scores refreshed'); });
   if (draft.status !== 'final') every(() => draw().catch(() => {}), 60_000);
 }
@@ -1045,6 +1423,7 @@ function paintPending(parts, view) {
     app.innerHTML = `${hero}<div class="card" style="margin-bottom:14px"><div class="sk-wrap"><div class="sk" style="height:20px;width:40%"></div><div class="sk" style="height:26px;width:62%"></div></div></div>${skeleton(8)}`;
     return;
   }
+  if (view === 'room') { app.innerHTML = `<div class="room"><div class="room-bar"></div><div class="room-body">${skeleton(9)}</div></div>`; return; }
   app.innerHTML = hero + skeleton(PENDING_ROWS[view] || 6);
 }
 
@@ -1073,9 +1452,9 @@ function cutlineCards(lines) {
 
 function renderCut(draft) {
   app.innerHTML = `<div class="hero"><div><h1>Projected Cut</h1><div class="meta" id="cMeta"></div></div></div><div id="cutBody">${skeleton(5)}</div>`;
-  const draw = async () => {
+  const draw = async (pre) => {
     if (!$('#cutBody')) return;
-    const c = await api('GET', `/draft/${draft.id}/cut`);
+    const c = pre || await api('GET', `/draft/${draft.id}/cut`);
     const rule = c.rule || draft.settings.cut || { top: 65, ties: true };
     $('#cMeta').innerHTML = `<span class="pill ${c.final ? '' : 'live'}">${c.final ? 'Cut is final' : 'Projected'}</span>
       <span class="pill">Top ${rule.top}${rule.ties ? ' and ties' : ''}</span>
@@ -1123,7 +1502,9 @@ function renderCut(draft) {
       </tbody></table></div></section>` : '';
     $('#cutBody').outerHTML = `<div id="cutBody" class="stack">${lines}${managers}${bubble}</div>`;
   };
-  guard(draw);
+  const warmCut = peek(`/draft/${draft.id}/cut`);
+  if (warmCut) draw(warmCut).catch(() => {});
+  guard(() => draw());
   if (draft.status !== 'final') every(() => draw().catch(() => {}), 60_000);
 }
 
@@ -1255,9 +1636,9 @@ function renderField(draft) {
     }));
   }
 
-  const load = async () => {
+  const load = async (pre) => {
     if (!$('#fTable')) return;
-    data = await api('GET', `/draft/${draft.id}/field`);
+    data = pre || await api('GET', `/draft/${draft.id}/field`);
     const st = data.event?.state;
     $('#fMeta').innerHTML = `<span class="pill ${st === 'in' ? 'live' : ''}">${st === 'in' ? 'Live' : st === 'post' ? 'Round complete' : 'Not started'}</span>
       ${data.event?.par ? `<span class="pill">Par ${data.event.par}</span>` : ''}
@@ -1266,7 +1647,9 @@ function renderField(draft) {
     drawChips();
     drawTable();
   };
-  guard(load);
+  const warmField = peek(`/draft/${draft.id}/field`);
+  if (warmField) load(warmField).catch(() => {});
+  guard(() => load());
   if (draft.status !== 'final') every(() => load().catch(() => {}), 60_000);
 }
 
