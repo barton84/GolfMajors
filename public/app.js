@@ -387,6 +387,21 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
+// iPhones keep fixed things pinned to the full page height, so an open keyboard sits on top of
+// the draft panel. Measure what the keyboard covers and let the panel rest above it. Android
+// shrinks the page itself, so this comes out as nothing there, which is correct.
+(() => {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const sync = () => {
+    const covered = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    document.documentElement.style.setProperty('--kb', `${covered}px`);
+  };
+  vv.addEventListener('resize', sync);
+  vv.addEventListener('scroll', sync);
+  sync();
+})();
+
 // The draft panel rests at one of three heights, and drags between them. Peek leaves the board
 // in full view; half is the normal working height; full is for scanning the field.
 const SHEET_STOPS = [0.18, 0.56, 0.92];
@@ -405,22 +420,28 @@ function openSheet(i, animate = true) {
 function makeSheetDraggable(el, grab) {
   let startY = 0, startH = 0, dragging = false, moved = false;
   const h = () => el.getBoundingClientRect().height;
+  // The pointer is captured the moment it lands on the handle. Waiting until it had moved
+  // meant a quick flick left the handle before the first move arrived, and the drag never
+  // started. Capturing up front keeps every move coming here, however fast the finger goes.
   grab.addEventListener('pointerdown', (e) => {
     dragging = true; moved = false; startY = e.clientY; startH = h();
     el.classList.add('dragging');
+    try { grab.setPointerCapture(e.pointerId); } catch {}
+    e.preventDefault();
   });
   grab.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const dy = startY - e.clientY;
-    if (Math.abs(dy) > 4) { moved = true; if (!grab.hasPointerCapture(e.pointerId)) grab.setPointerCapture(e.pointerId); }
+    if (Math.abs(dy) > 4) moved = true;
     if (!moved) return;
     const px = Math.max(90, Math.min(innerHeight * 0.94, startH + dy));
     el.style.setProperty('--ds-h', `${Math.round(px)}px`);
   });
-  const end = () => {
+  const end = (e) => {
     if (!dragging) return;
     dragging = false;
     el.classList.remove('dragging');
+    if (e && grab.hasPointerCapture(e.pointerId)) grab.releasePointerCapture(e.pointerId);
     if (!moved) { openSheet(sheetAt === SHEET_STOPS.length - 1 ? 0 : sheetAt + 1); return; }
     const frac = h() / innerHeight;
     let best = 0;
@@ -482,13 +503,13 @@ function renderLobby(draft) {
 
     const headline = live
       ? (mine ? "You're on the clock" : c ? `On the clock: ${mgrName(state, c.managerId)}` : 'Draft is live')
-      : paused ? 'Draft paused' : done ? 'The draft is done' : 'The draft has not started';
+      : paused ? 'Draft paused' : done ? 'The draft is complete' : 'The draft has not started';
     const note = live
       ? (c ? `Round ${c.round}, pick ${c.pick}${c.round > s.starters ? ', a substitute round' : ''}.${mine ? ' Go in and take your golfer.' : ''}` : '')
       : paused ? `${state.picks.length} picks are safe. The admin is sorting something out and will start it again shortly.`
         : done ? 'The board is final. Go in to look back over it, round by round.'
           : 'Go in now and line up the golfers you want. Your queue is private, and the app can draft from it for you when your turn comes around.';
-    const label = done ? 'View the draft board' : mine ? 'Make your pick' : 'Enter the draft room';
+    const label = done ? 'Draft Results' : mine ? 'Make your pick' : 'Enter the draft room';
     const here = open
       ? `<div class="lob-here">${present.size
         ? `<i class="here"></i>${present.size} of ${state.managers.length} in the room right now`
@@ -526,9 +547,8 @@ function renderLobby(draft) {
       <section class="card pad lob-enter ${mine ? 'me' : ''}">
         <div class="lob-big">${esc(headline)}</div>
         ${note ? `<div class="small muted">${note}</div>` : ''}
-        <div class="row" style="gap:10px">
+        <div class="row lob-actions ${done ? 'mid' : ''}">
           <button class="btn ${mine ? 'accent' : 'primary'} lob-go" id="enterRoom">${label}</button>
-          ${done ? `<a class="btn lob-go" href="#/d/${state.id}/leaderboard" ${GHOST}>Standings</a>` : ''}
         </div>
         ${here}${adminRow}
       </section>
@@ -862,8 +882,11 @@ function renderDraftRoom(draft) {
           }).join('')
         : empty(`Nothing drafted yet. Your picks show up here as they happen.`);
     } else {
+      // Typing a name searches the whole field. The filter pills are hidden while the search
+      // box is open, and "no golfers match" for someone who is simply already drafted is a
+      // worse answer than showing him with the name of whoever took him.
       const rows = state.field
-        .filter((g) => (filter === 'all' ? true : filter === 'gone' ? taken.has(g.key) : !taken.has(g.key)))
+        .filter((g) => (search ? true : filter === 'all' ? true : filter === 'gone' ? taken.has(g.key) : !taken.has(g.key)))
         .filter(matchSearch);
       list.innerHTML = rows.length
         ? rows.map((g, i) => row(g, i + 1)).join('')
