@@ -483,7 +483,8 @@ input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; }
 [data-theme='arena'] .sheet { box-shadow: 0 -10px 44px rgba(0,0,0,.7); }
 .sheet::backdrop { background: rgba(10,18,12,.45); }
 [data-theme='arena'] .sheet::backdrop { background: rgba(0,0,0,.6); }
-.grabber { width: 38px; height: 5px; border-radius: 99px; background: var(--line); margin: 0 auto 10px; }
+.grabber { width: 100%; min-height: 32px; margin: 0 0 4px; display: grid; place-items: center; touch-action: none; }
+.grabber::before { content: ''; width: 38px; height: 5px; border-radius: 99px; background: var(--line); }
 .sheet h4 { margin: 14px 20px 6px; font-size: 11px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-family: inherit; font-weight: 700; }
 .srow, [data-theme='arena'] a.srow, a.srow { color: var(--ink); }
 .srow { display: flex; align-items: center; gap: 13px; padding: 13px 20px; color: inherit; text-decoration: none; font-size: 16px; font-weight: 600; min-height: 48px; background: none; border: 0; width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
@@ -555,7 +556,9 @@ ol.tight li { line-height: 1.45; }
 .sheet-foot { padding: 12px 20px 4px; border-top: 1px solid var(--line); margin-top: 6px; }
 .sheet-foot .btn { width: 100%; justify-content: center; }
 .sheet { touch-action: pan-y; max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; will-change: transform; }
+.sheet-ver { margin: 14px 0 2px; text-align: center; font-size: 11.5px; color: var(--muted); }
 .grabber { cursor: grab; }
+.grabber:active { cursor: grabbing; }
 /* Dragging a link or selecting text would hijack the swipe gesture. */
 .sheet a, .sheet button { -webkit-user-drag: none; }
 .sheet .srow, .sheet .me-row, .sheet h4, .grabber { user-select: none; -webkit-user-select: none; }

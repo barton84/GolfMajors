@@ -385,6 +385,10 @@ function forgetMe(draftId) {
 }
 const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || '?';
 
+// Shown at the foot of the More menu, and the string the service worker versions its cache
+// with, so uploading a new one is what tells everyone a new version is ready.
+const APP_VERSION = '2026.12.02';
+
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
 // iPhones keep fixed things pinned to the full page height, so an open keyboard sits on top of
@@ -464,7 +468,7 @@ function renderLobby(draft) {
   let state = draft;
   app.innerHTML = `
     <div class="hero">
-      <div><h1>${esc(draft.name)}</h1><div class="meta" id="lMeta"></div></div>
+      <div><h1>${esc(draft.name)}</h1></div>
       <div class="row" id="whoami"></div>
     </div>
     <div class="lobby stack" id="lobby"></div>`;
@@ -494,12 +498,6 @@ function renderLobby(draft) {
     const present = new Set(state.present || []);
     const subs = Math.max(0, s.rounds - s.starters);
     const byMgr = (id) => state.picks.filter((p) => p.managerId === id).sort((a, b) => a.round - b.round);
-
-    $('#lMeta').innerHTML = [
-      `<span class="pill ${live ? 'live' : ''}">${live ? 'Draft is live' : paused ? 'Paused' : done ? 'Draft complete' : 'Not started'}</span>`,
-      `<span class="pill">${state.picks.length} of ${state.totalPicks} picks</span>`,
-      `<span class="pill">${state.managers.length} managers</span>`,
-    ].join('');
 
     const headline = live
       ? (mine ? "You're on the clock" : c ? `On the clock: ${mgrName(state, c.managerId)}` : 'Draft is live')
@@ -650,8 +648,17 @@ function renderDraftRoom(draft) {
     const box = $('#search');
     box.hidden = !box.hidden;
     $('#dsFilters').classList.toggle('searching', !box.hidden);
-    if (box.hidden) { box.value = ''; search = ''; drawPlayers(); } else { box.focus(); openSheet(2); }
+    if (box.hidden) { box.value = ''; search = ''; drawPlayers(); return; }
+    openSheet(2, false);
+    void $('#dsheet').offsetHeight;      // settle the new height before the keyboard appears
+    box.focus();
   };
+  // However the box gets focus, the panel goes to the top first.
+  $('#search').addEventListener('focus', () => {
+    if (sheetStop() === SHEET_STOPS.length - 1) return;
+    openSheet(SHEET_STOPS.length - 1, false);
+    void $('#dsheet').offsetHeight;
+  });
   $$('#viewSeg button').forEach((b) => (b.onclick = () => {
     view = b.dataset.view;
     $$('#viewSeg button').forEach((x) => x.classList.toggle('on', x === b));
@@ -1309,6 +1316,41 @@ const clickedOutside = (dialog, e) => {
 
 // Swipe the sheet down to close it, the way an iOS sheet behaves. A drag only starts when the
 // sheet is scrolled to the top, so flicking through a long list still scrolls normally.
+// A modal dialog still lets an iPhone scroll the page underneath it, which is where the swipe
+// was going: the finger moved the standings behind the menu and the menu never budged. Pin the
+// page while a sheet is open and put it back exactly where it was afterwards.
+function lockPage(on) {
+  const b = document.body;
+  if (on) {
+    if (b.dataset.locked !== undefined) return;
+    b.dataset.locked = String(window.scrollY || 0);
+    b.style.position = 'fixed';
+    b.style.top = `-${window.scrollY || 0}px`;
+    b.style.left = '0';
+    b.style.right = '0';
+    b.style.width = '100%';
+  } else {
+    if (b.dataset.locked === undefined) return;
+    const y = Number(b.dataset.locked) || 0;
+    delete b.dataset.locked;
+    b.style.position = '';
+    b.style.top = '';
+    b.style.left = '';
+    b.style.right = '';
+    b.style.width = '';
+    window.scrollTo(0, y);
+  }
+}
+
+// Open a bottom sheet. A sheet short enough not to scroll hands every vertical gesture to the
+// swipe instead of to the browser, so the drag works wherever you start it.
+function openBottomSheet(sheet) {
+  makeSwipeToClose(sheet);
+  sheet.showModal();
+  lockPage(true);
+  sheet.style.touchAction = sheet.scrollHeight > sheet.clientHeight + 1 ? 'pan-y' : 'none';
+}
+
 function makeSwipeToClose(sheet) {
   if (sheet.dataset.swipe) return;
   sheet.dataset.swipe = '1';
@@ -1328,6 +1370,13 @@ function makeSwipeToClose(sheet) {
     if (e.target.closest('input, select, textarea')) return;
     startY = e.clientY; startT = performance.now(); dy = 0; dragging = true; captured = false; id = e.pointerId;
     sheet.style.transition = 'none';
+    // Starting on the bar means you meant to drag, so claim the gesture straight away. Waiting
+    // for the finger to move first let the browser's own scroll take it and the sheet stayed put.
+    if (e.target.closest('.grabber')) {
+      sheet.style.touchAction = 'none';
+      try { sheet.setPointerCapture(id); captured = true; } catch {}
+      if (e.cancelable) e.preventDefault();
+    }
   });
 
   sheet.addEventListener('pointermove', (e) => {
@@ -1364,7 +1413,7 @@ function makeSwipeToClose(sheet) {
   };
   sheet.addEventListener('pointerup', end);
   sheet.addEventListener('pointercancel', end);
-  sheet.addEventListener('close', () => reset(false));
+  sheet.addEventListener('close', () => { reset(false); lockPage(false); });
 }
 
 function showMore(draft) {
@@ -1386,9 +1435,9 @@ function showMore(draft) {
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
       <span class="seg2">${THEMES.map((t) => `<button data-theme-set="${t.key}" class="${theme === t.key ? 'on' : ''}">${t.label}</button>`).join('')}</span></div>
-    <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>`;
-  makeSwipeToClose(m);
-  m.showModal();
+    <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>
+    <p class="sheet-ver">App Version ${APP_VERSION}</p>`;
+  openBottomSheet(m);
   // A link inside a dialog needs the dialog closed first, or the page changes behind it.
   $$('a.srow', m).forEach((a) => (a.onclick = () => m.close()));
   $$('[data-theme-set]', m).forEach((b) => (b.onclick = () => {
@@ -1616,8 +1665,7 @@ function renderField(draft) {
       $('[data-sheet-done]', m).onclick = () => m.close();
     };
     render();
-    makeSwipeToClose(m);
-    m.showModal();
+    openBottomSheet(m);
     m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
   }
 
