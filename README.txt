@@ -1,7 +1,7 @@
-Update 35: auto draft, notifications, account page, usage page, draft order
+Update 37: auto draft, notifications, account page, usage page, draft order
            record, who is in the draft room, pause button, no-cut events
 
-This replaces updates 25 through 34. It is everything that has changed since
+This replaces updates 25 through 36. It is everything that has changed since
 what is live on the site right now, so upload this one and ignore the earlier
 zips whether or not you got to them.
 
@@ -12,12 +12,14 @@ WHAT TO UPLOAD (GitHub web UI, same as always)
   public/styles.css        replaces public/styles.css
   public/sw.js             replaces public/sw.js
   lib/api.mjs              replaces lib/api.mjs
+  lib/backup.mjs           replaces lib/backup.mjs
   lib/scoring.mjs          replaces lib/scoring.mjs
   lib/winprob.mjs          replaces lib/winprob.mjs
   lib/push.mjs             new file, goes in lib/
   package.json             replaces package.json
   package-lock.json        replaces package-lock.json
   test/autodraft.test.mjs  new file, goes in test/
+  test/format.test.mjs     new file, goes in test/
   test/nocut.test.mjs      new file, goes in test/
   test/order.test.mjs      new file, goes in test/
   test/presence.test.mjs   new file, goes in test/
@@ -272,7 +274,52 @@ Two things worth knowing:
     almost every zip.
 
 
-12. LOADING PLACEHOLDERS
+12. FORMAT, ON THE MANAGE PAGE
+
+The scoring settings were on the manage page already, but buried unlabelled at
+the bottom of the Details card, and Rounds drafted was missing entirely. They
+now have their own Format card with the same layout as the create page:
+
+  Rounds drafted, Golfers who play, Scores that count, Missed round score,
+  Course par, Cut: top and ties, This event has a cut
+
+All of it can be changed at any time, including after the draft is over. The
+standings are worked out from the picks every time anybody loads the page, so
+correcting best 6 of 8 to best 5 of 8 on Sunday morning just works, and the
+picks are untouched.
+
+The one limit is Rounds drafted, which cannot shrink below the deepest round
+already drafted, because those picks would have nowhere to sit. The card tells
+you what that number is. It can grow freely, so a draft that was set up too
+short can be extended and reopened.
+
+Impossible combinations are still tidied up on save: more golfers playing than
+rounds drafted, or more counting scores than golfers playing, are pulled back
+to what fits.
+
+
+13. A THIRD THEME, AND A NEW TAB BAR
+
+MIDNIGHT. A dark theme built on iOS conventions: true black, surfaces instead
+of outlined boxes, separators that start where the text starts, the system type
+ramp, capsule buttons, and proper segmented controls. Green brightens to its
+dark-mode variant so it stays legible, and orange is reserved for one job, on
+the clock. A passive banner gets a deep green tint rather than a bright fill,
+because a saturated green card on a black screen is a flashlight.
+
+The Appearance row in the More menu is now a three-way picker, Golf, Arena and
+Midnight, and it drops to its own line on a narrow phone. The theme button on
+a wide screen steps through all three. On an iPhone home screen the status bar
+colour follows the theme.
+
+THE TAB BAR, on all three themes, is now a floating capsule with a raised pill
+on the selected tab. The shape is shared but each theme supplies its own
+colour, so Golf gets a deep green bar that matches its header, Arena purple,
+Midnight grey glass. Targets are 46px, clearing Apple's 44 point minimum, and
+the page reserves room underneath so the last card no longer slides under it.
+
+
+14. LOADING PLACEHOLDERS
 
 Tapping a tab now lights up that tab straight away and shows grey placeholder
 bars in the shape of the page that is coming. Before this the old page sat
@@ -283,7 +330,7 @@ quick hop between tabs does not flash grey at you. The tournament name stays on
 screen rather than being replaced by a grey bar.
 
 
-13. SMALL FIXES
+15. SMALL FIXES
 
   - The draft page no longer throws a console error if its background refresh
     lands after you have already navigated away.
@@ -297,6 +344,9 @@ screen rather than being replaced by a grey bar.
     The list now carries it, and one piece of code decides the tab everywhere.
   - The tick boxes on the admin page are bigger and coloured, so on the dark
     theme you can tell a ticked one from an empty one at a glance.
+  - Snapshot IDs were built from a timestamp, so two backups taken in the same
+    millisecond shared an ID and one quietly overwrote the other. Impossible in
+    real use, but it made a test flaky, which is how it turned up.
   - The colour key on Standings moved below the team cards instead of sitting
     between them and the table. It explains the team cards, so it reads better
     under them. On a wide screen it now sits in the same grid as the cards, so
@@ -306,7 +356,7 @@ screen rather than being replaced by a grey bar.
 
 TESTS
 
-  node --test test/*.test.mjs      87 passing
+  node --test test/*.test.mjs      94 passing
 
 The notification tests run the real send path against a stand-in push service,
 which is what the self-signed certificate in test/fixtures is for. It is only

@@ -559,3 +559,167 @@ ol.tight li { line-height: 1.45; }
 /* Dragging a link or selecting text would hijack the swipe gesture. */
 .sheet a, .sheet button { -webkit-user-drag: none; }
 .sheet .srow, .sheet .me-row, .sheet h4, .grabber { user-select: none; -webkit-user-select: none; }
+
+/* =========================================================================
+   MIDNIGHT
+   A dark theme built on iOS conventions: true black, grouped surfaces,
+   hairline separators inset to the text, the system type ramp, and a
+   floating capsule tab bar.
+   ========================================================================= */
+:root[data-theme='midnight'] {
+  --bg: #000000;
+  --bg-2: #1c1c1e;
+  --card: #1c1c1e;
+  --ink: #f2f2f7;
+  --muted: #9b9ba1;
+  --line: #38383a;
+  --brand: #30d158;              /* systemGreen, dark variant */
+  --brand-ink: #06230f;
+  --brand-2: #3ddc6b;
+  --accent: #ff9f0a;             /* systemOrange: on the clock, and the cut line */
+  --accent-soft: rgba(255,159,10,.16);
+  --good: #30d158;
+  --bad: #ff453a;
+  --under: #ff453a;
+  --row-hi: rgba(48,209,88,.13);
+  --dim: .45;
+  --shadow: none;
+  --fill: rgba(120,120,128,.24);  /* systemFill: the grey behind a plain control */
+  --head-font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: dark;
+}
+:root[data-theme='midnight'] body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  font-size: 16px;
+  letter-spacing: -.01em;
+}
+
+/* Type: weight carries the hierarchy, not a serif. Numbers are tabular so columns line up. */
+:root[data-theme='midnight'] h1 { font-size: 32px; font-weight: 700; letter-spacing: -.028em; }
+:root[data-theme='midnight'] h2 { font-size: 20px; font-weight: 650; letter-spacing: -.02em; }
+:root[data-theme='midnight'] h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+:root[data-theme='midnight'] table,
+:root[data-theme='midnight'] .tot,
+:root[data-theme='midnight'] .score { font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { :root[data-theme='midnight'] h1 { font-size: 27px; } }
+
+/* Surfaces, not boxes: no outline, and separators that start where the text starts. */
+:root[data-theme='midnight'] .card { border: none; border-radius: 14px; }
+:root[data-theme='midnight'] thead th {
+  font-size: 12px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  color: var(--muted); background: transparent; border-bottom: 1px solid var(--line);
+}
+:root[data-theme='midnight'] tbody td { border-bottom: 1px solid var(--line); }
+:root[data-theme='midnight'] tbody tr:last-child td { border-bottom: none; }
+:root[data-theme='midnight'] tbody td:first-child { border-bottom-color: transparent; }
+
+/* Controls: capsules. One filled action per screen, everything else a tinted plain button. */
+:root[data-theme='midnight'] .btn { border-radius: 999px; font-weight: 600; letter-spacing: -.01em; padding: 9px 16px; }
+:root[data-theme='midnight'] .btn.sm { padding: 6px 13px; }
+:root[data-theme='midnight'] .btn:not(.primary):not(.accent):not(.danger) { background: var(--fill); border-color: transparent; color: var(--brand); }
+:root[data-theme='midnight'] .btn.danger { background: var(--fill); border-color: transparent; }
+:root[data-theme='midnight'] .btn:hover { border-color: transparent; }
+:root[data-theme='midnight'] .pill { background: var(--fill); font-weight: 590; }
+
+/* Form fields: a filled row, not an outlined box. */
+:root[data-theme='midnight'] .field input, :root[data-theme='midnight'] .field select,
+:root[data-theme='midnight'] .field textarea, :root[data-theme='midnight'] input[type=search],
+:root[data-theme='midnight'] textarea { background: var(--fill); border: 1px solid transparent; border-radius: 10px; }
+:root[data-theme='midnight'] .field { font-size: 13px; color: var(--muted); }
+:root[data-theme='midnight'] .field input { color: var(--ink); font-size: 16px; }
+
+/* Segmented controls: a grey track with one raised segment. The :not() chain on the button
+   rule above out-ranks a plain selector, so these are written to beat it. */
+:root[data-theme='midnight'] .seg,
+:root[data-theme='midnight'] .mobile-tabs { background: var(--fill); border: none; border-radius: 10px; padding: 2px; gap: 2px; overflow: visible; }
+:root[data-theme='midnight'] .seg button,
+:root[data-theme='midnight'] .mobile-tabs .btn.btn.btn {
+  background: transparent; color: var(--ink); border: none; border-radius: 8px;
+  font-weight: 560; box-shadow: none; justify-content: center;
+}
+:root[data-theme='midnight'] .seg button + button { border-left: none; }
+:root[data-theme='midnight'] .seg button.on,
+:root[data-theme='midnight'] .mobile-tabs .btn.btn.btn.on { background: #636366; color: #fff; font-weight: 620; }
+:root[data-theme='midnight'] .filterbar button { background: var(--fill); border-color: transparent; color: var(--brand); border-radius: 999px; }
+
+/* Sheets and dialogs. */
+:root[data-theme='midnight'] .sheet { border-radius: 16px 16px 0 0; border: none; }
+:root[data-theme='midnight'] dialog { border: none; border-radius: 16px; }
+:root[data-theme='midnight'] dialog::backdrop { background: rgba(0,0,0,.5); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+:root[data-theme='midnight'] .srow { font-size: 16px; font-weight: 450; }
+:root[data-theme='midnight'] .sheet h4 { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+:root[data-theme='midnight'] .chev { color: #8e8e93; }
+
+/* Group headers inside cards are labels, not display type. */
+:root[data-theme='midnight'] .cutstrip h2,
+:root[data-theme='midnight'] .disclose > summary .d-title { font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+:root[data-theme='midnight'] .disclose > summary { font-size: 1rem; }
+
+/* A bright green card on a black screen is a flashlight, so a passive banner gets a deep tint
+   and the bright colour is saved for the state that actually wants you. */
+:root[data-theme='midnight'] .clock { border-radius: 16px; border: none; background: #15311e; color: #e8f8ee; }
+:root[data-theme='midnight'] .clock .big { letter-spacing: -.02em; }
+:root[data-theme='midnight'] .clock .btn.accent { background: rgba(235,235,245,.16); color: #fff; border-color: transparent; }
+:root[data-theme='midnight'] .clock.me { background: var(--accent); color: #231500; }
+:root[data-theme='midnight'] .clock.me .btn.accent { background: #231500; color: #fff; border-color: transparent; }
+
+/* Odds and ends. */
+:root[data-theme='midnight'] .player { border-bottom: 1px solid var(--line); }
+:root[data-theme='midnight'] .player:last-child { border-bottom: none; }
+:root[data-theme='midnight'] .player .nm { font-weight: 500; }
+:root[data-theme='midnight'] .gchip { background: var(--fill); border-color: transparent; }
+:root[data-theme='midnight'] .probbar { background: var(--fill); height: 5px; }
+:root[data-theme='midnight'] .cutline { background: var(--fill); border-color: transparent; border-radius: 12px; }
+:root[data-theme='midnight'] .cutline.top { background: var(--card); border-color: var(--accent); }
+:root[data-theme='midnight'] .cutline .score { font-weight: 700; letter-spacing: -.03em; }
+:root[data-theme='midnight'] .notice { border-color: transparent; border-radius: 12px; }
+:root[data-theme='midnight'] .star.on { color: #ff9f0a; }
+:root[data-theme='midnight'] .toast { background: rgba(60,60,62,.96); color: #fff; border-radius: 999px; font-weight: 590; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+
+/* Chrome. */
+:root[data-theme='midnight'] .topbar {
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px);
+  color: var(--ink); border-bottom: 1px solid var(--line);
+}
+:root[data-theme='midnight'] .topbar a, :root[data-theme='midnight'] .topbar select, :root[data-theme='midnight'] .topbar button { color: var(--ink); }
+:root[data-theme='midnight'] .topbar select { background: var(--bg-2); border-color: transparent; border-radius: 10px; }
+:root[data-theme='midnight'] .brand span { font-weight: 650; letter-spacing: -.02em; }
+:root[data-theme='midnight'] .brand svg { color: var(--brand); }
+:root[data-theme='midnight'] .tabs a { color: var(--muted); opacity: 1; font-weight: 590; }
+:root[data-theme='midnight'] .tabs a.active { color: var(--brand); border-bottom-color: var(--brand); }
+
+/* The tab bar floats as a capsule, the way a chart range picker does, but keeps its icons and
+   a 44px target so it is still a thumb-sized control. Shape is shared; each theme supplies its
+   own surface so the bar echoes that theme's header rather than looking borrowed. */
+:root { --nav-bg: #0b5d2e; --nav-ink: rgba(255,255,255,.72); --nav-on-bg: rgba(255,255,255,.22); --nav-on-ink: #ffffff; --nav-shadow: 0 10px 28px rgba(20,40,25,.3); }
+:root[data-theme='arena'] { --nav-bg: rgba(40,28,82,.9); --nav-ink: rgba(239,234,253,.7); --nav-on-bg: rgba(167,156,201,.3); --nav-on-ink: #ffffff; --nav-shadow: 0 10px 30px rgba(0,0,0,.6); }
+:root[data-theme='midnight'] { --nav-bg: rgba(72,72,76,.82); --nav-ink: rgba(255,255,255,.7); --nav-on-bg: rgba(235,235,245,.26); --nav-on-ink: #ffffff; --nav-shadow: 0 10px 30px rgba(0,0,0,.55); }
+
+@media (max-width: 860px) {
+  .bottomnav {
+    left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    border: none; border-top: none; border-radius: 26px; padding: 5px; gap: 2px;
+    background: var(--nav-bg);
+    -webkit-backdrop-filter: saturate(1.8) blur(24px); backdrop-filter: saturate(1.8) blur(24px);
+    box-shadow: var(--nav-shadow);
+  }
+  .bottomnav a {
+    flex: 1; min-height: 44px; gap: 2px; padding: 5px 2px; border-radius: 22px;
+    color: var(--nav-ink); font-size: 10px; font-weight: 560; letter-spacing: 0;
+  }
+  .bottomnav svg { width: 19px; height: 19px; }
+  .bottomnav a.on, [data-theme='arena'] .bottomnav a.on, [data-theme='midnight'] .bottomnav a.on {
+    background: var(--nav-on-bg); color: var(--nav-on-ink); font-weight: 600;
+  }
+  body { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  .toast { bottom: calc(96px + env(safe-area-inset-bottom, 0px)); }
+  .updbar { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* Three themes make the Appearance row crowded on a narrow phone, so it drops to its own line. */
+.srow:has(.seg2) { flex-wrap: wrap; }
+@media (max-width: 420px) { .seg2 { margin-left: 0; width: 100%; } .seg2 button { flex: 1; } }
+/* In Midnight the card and the group background are the same colour, so the picker needs its own. */
+:root[data-theme='midnight'] .seg2 { background: var(--fill); }
+:root[data-theme='midnight'] .seg2 button.on { background: #636366; color: #fff; }

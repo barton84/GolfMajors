@@ -9,7 +9,7 @@
 //
 // Bump CACHE_VERSION on any deploy that changes the shell.
 
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const SHELL = `shell-${CACHE_VERSION}`;
 const DATA = `data-${CACHE_VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/app.js', '/styles.css', '/manifest.webmanifest', '/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];

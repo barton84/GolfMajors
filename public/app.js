@@ -114,14 +114,22 @@ const fmtSalary = (n) => `$${Number(n).toLocaleString('en-US')}`;
 const statusLabel = { setup: 'Setting up', drafting: 'Drafting', live: 'Live', final: 'Final' };
 
 // ---------- theme ----------
+const THEMES = [
+  { key: 'golf', label: 'Golf', bar: '#0b5d2e' },
+  { key: 'arena', label: 'Arena', bar: '#1b1040' },
+  { key: 'midnight', label: 'Midnight', bar: '#000000' },
+];
 function applyTheme(t) {
-  document.documentElement.dataset.theme = t;
-  store.set('theme', t);
-  document.querySelector('meta[name=theme-color]').content = t === 'arena' ? '#1b1040' : '#0b5d2e';
+  const pick = THEMES.find((x) => x.key === t) || THEMES[0];
+  document.documentElement.dataset.theme = pick.key;
+  store.set('theme', pick.key);
+  document.querySelector('meta[name=theme-color]').content = pick.bar;
 }
+// The button on a wide screen steps through the themes in order.
 $('#themeToggle').onclick = () => {
   const cur = document.documentElement.dataset.theme || 'golf';
-  applyTheme(cur === 'golf' ? 'arena' : 'golf');
+  const i = THEMES.findIndex((x) => x.key === cur);
+  applyTheme(THEMES[(i + 1) % THEMES.length].key);
 };
 try { const t = localStorage.getItem('theme'); applyTheme(t ? JSON.parse(t) : 'golf'); } catch { applyTheme('golf'); }
 
@@ -976,7 +984,7 @@ function showMore(draft) {
     <h4>Settings</h4>
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
-      <span class="seg2"><button data-theme-set="golf" class="${theme === 'golf' ? 'on' : ''}">Golf</button><button data-theme-set="arena" class="${theme === 'arena' ? 'on' : ''}">Arena</button></span></div>
+      <span class="seg2">${THEMES.map((t) => `<button data-theme-set="${t.key}" class="${theme === t.key ? 'on' : ''}">${t.label}</button>`).join('')}</span></div>
     <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>`;
   makeSwipeToClose(m);
   m.showModal();
@@ -1837,6 +1845,7 @@ async function renderManage(id) {
 
   function draw() {
     const locked = d.picks.length > 0;
+    const deepest = d.picks.length ? Math.max(...d.picks.map((p) => p.round)) : 0;
     const pickedNames = [...new Set(d.picks.map((p) => p.name))].sort();
     const ov = d.overrides || {};
     const noSalary = d.field.filter((f) => !f.salary);
@@ -1925,6 +1934,24 @@ async function renderManage(id) {
         <p class="tiny muted">${d.fieldLoadedAt ? `Last changed ${new Date(d.fieldLoadedAt).toLocaleString()}.` : ''} Drafted golfers are always kept.</p>
       </section>
 
+      <section class="card pad stack"><h2>Format</h2>
+        <p class="tiny muted" style="margin:0">How the game is scored. These can be changed at any time, including after the draft, and the standings are worked out again from the picks as they already stand.${deepest ? ` Rounds drafted cannot go below ${deepest}: that round is already on the board.` : ''}</p>
+        <form id="format" class="stack">
+          <div class="grid-form">
+            <label class="field">Rounds drafted<input name="rounds" type="number" min="${deepest || 1}" value="${d.settings.rounds}" /></label>
+            <label class="field">Golfers who play<input name="starters" type="number" min="1" value="${d.settings.starters}" /></label>
+            <label class="field">Scores that count<input name="counting" type="number" min="1" value="${d.settings.counting}" /></label>
+            <label class="field">Missed round score<input name="penalty" type="number" value="${d.settings.penalty}" /></label>
+            <label class="field">Course par (auto if blank)<input name="par" type="number" value="${d.settings.par || ''}" placeholder="auto" /></label>
+            <label class="field">Cut: top<input name="cutTop" type="number" min="1" value="${d.settings.cut?.top ?? 65}" /></label>
+            <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" ${d.settings.cut?.ties !== false ? 'checked' : ''} /> and ties</span></label>
+            <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" ${d.settings.hasCut === false ? '' : 'checked'} /> This event has a cut</span></label>
+          </div>
+          <p class="tiny muted" style="margin:0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
+          <div class="row"><button class="btn sm primary">Save format</button></div>
+        </form>
+      </section>
+
       <section class="card pad stack"><h2>Notifications</h2>
         <p class="tiny muted">Who can be reached on draft night. A manager signs their own phone up from Account on the More menu, and it has to be on their home screen first if they are on an iPhone.</p>
         <div id="pushAdmin" class="small muted">Loading...</div>
@@ -1961,11 +1988,6 @@ async function renderManage(id) {
           <div class="grid-form"><label class="field">Name<input name="name" value="${esc(d.name)}" /></label><label class="field">Year<input name="year" type="number" value="${esc(d.year)}" /></label><label class="field">Entry fee<input name="entryFee" value="${esc(d.entryFee || '')}" /></label></div>
           ${(d.payouts || []).map((p, i) => `<div class="grid-form"><label class="field">Place<input name="place${i}" value="${esc(p.place)}" /></label><label class="field">Prize<input name="prize${i}" value="${esc(p.prize)}" /></label></div>`).join('')}
           <div class="grid-form"><label class="field">Side bet entry<input name="sbEntry" value="${esc(d.sideBet?.entry || '')}" /></label><label class="field">Side bet payout<input name="sbPayout" value="${esc(d.sideBet?.payout || '')}" /></label></div>
-          <div class="grid-form"><label class="field">Golfers who play<input name="starters" type="number" value="${d.settings.starters}" /></label><label class="field">Scores that count<input name="counting" type="number" value="${d.settings.counting}" /></label><label class="field">Missed round score<input name="penalty" type="number" value="${d.settings.penalty}" /></label><label class="field">Par<input name="par" type="number" value="${d.settings.par || ''}" placeholder="auto" /></label>
-          <label class="field">Cut: top<input name="cutTop" type="number" min="1" value="${d.settings.cut?.top ?? 65}" /></label>
-          <label class="field" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="cutTies" type="checkbox" ${d.settings.cut?.ties !== false ? 'checked' : ''} /> and ties</span></label>
-          <label class="field cut-switch" style="justify-content:flex-end"><span class="row" style="gap:6px"><input name="hasCut" type="checkbox" ${d.settings.hasCut === false ? '' : 'checked'} /> This event has a cut</span></label></div>
-          <p class="tiny muted" style="margin:6px 0 0">Untick that for a limited field event where everyone plays all four rounds. The Cut tab disappears and nobody is treated as missing the weekend.</p>
           <button class="btn sm primary">Save details</button>
         </form>
       </section>
@@ -2122,6 +2144,13 @@ async function renderManage(id) {
       act('override', { name: f.name.value, status: f.status.value || null, started: f.started.value === '' ? undefined : f.started.value === 'true', rounds: [1, 2, 3, 4].map((r) => f[`r${r}`].value || null) }, 'Fix saved');
     };
     $$('[data-clear]').forEach((b) => (b.onclick = () => act('override', { name: b.dataset.clear, clear: true }, 'Fix cleared')));
+    $('#format').onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      act('settings', {
+        settings: { rounds: f.rounds.value, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, hasCut: f.hasCut.checked, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
+      }, 'Format saved');
+    };
     $('#details').onsubmit = (e) => {
       e.preventDefault();
       const f = e.target;
@@ -2129,7 +2158,6 @@ async function renderManage(id) {
         name: f.name.value, year: f.year.value, entryFee: f.entryFee.value,
         payouts: (d.payouts || []).map((_, i) => ({ place: f[`place${i}`].value, prize: f[`prize${i}`].value })),
         sideBet: { entry: f.sbEntry.value, payout: f.sbPayout.value },
-        settings: { rounds: d.settings.rounds, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, hasCut: f.hasCut.checked, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
       }, 'Details saved');
     };
   }
