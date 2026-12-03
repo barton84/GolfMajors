@@ -147,6 +147,23 @@ test('signing a device out leaves the other one alone', async () => {
   assert.equal(cody.data.devices, 1);
 });
 
+test('pausing a running draft tells the room, so nobody is left staring at nothing', async () => {
+  for (const n of ['Walker', 'Cody', 'Pete']) {
+    const pin = { Walker: '1111', Cody: '2222', Pete: '3333' }[n];
+    await push(n, pin, { action: 'subscribe', subscription: fakeDevice(`${n.toLowerCase()}-pause`) });
+  }
+  await call('POST', `/admin/draft/${d.id}/status`, { status: 'drafting' }, true);
+  hits.length = 0;
+  await call('POST', `/admin/draft/${d.id}/status`, { status: 'setup' }, true);
+  const told = new Set(pathsHit().map((p) => p.split('/')[2].split('-')[0]));
+  assert.equal(told.size, 3, 'everyone with a device hears that it stopped');
+
+  // and pausing something that was not running says nothing at all
+  hits.length = 0;
+  await call('POST', `/admin/draft/${d.id}/status`, { status: 'setup' }, true);
+  assert.equal(hits.length, 0);
+});
+
 test('starting a paused draft again does not re-announce it to everyone', async () => {
   // Give all three a device, so a genuine start would be three announcements plus the clock.
   for (const n of ['Walker', 'Cody', 'Pete']) {

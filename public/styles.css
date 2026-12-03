@@ -64,7 +64,7 @@ h3 { font-size: 1.05rem; }
 
 /* Top bar */
 .topbar { background: var(--brand); color: var(--brand-ink); position: sticky; top: 0; z-index: 20; padding-top: env(safe-area-inset-top, 0px); box-shadow: 0 2px 10px rgba(0,0,0,.12); }
-[data-theme='arena'] .topbar, [data-theme='arena'] .room-bar { background: linear-gradient(90deg, #1b1040, #2a1260); border-bottom: 1px solid var(--line); }
+[data-theme='arena'] .topbar { background: linear-gradient(90deg, #1b1040, #2a1260); border-bottom: 1px solid var(--line); }
 .topbar-inner { max-width: 1280px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px 6px; }
 .brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; font-family: var(--head-font); font-weight: 700; font-size: 1.15rem; white-space: nowrap; }
 .brand svg { width: 30px; height: 30px; }
@@ -244,6 +244,22 @@ table.sc tr.par td { color: var(--muted); }
 
 /* Manager colors + Field tab */
 .mdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; }
+/* A manager's face. One shape everywhere, sized by whatever it sits in. */
+.face {
+  flex: none; display: inline-grid; place-items: center; overflow: hidden;
+  width: var(--face, 28px); height: var(--face, 28px); border-radius: 50%;
+  font-weight: 800; font-size: calc(var(--face, 28px) * 0.4); letter-spacing: .02em; line-height: 1;
+  vertical-align: middle;
+}
+.face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.face.xs { --face: 22px; }
+.face.sm { --face: 26px; }
+.face.md { --face: 34px; }
+.face.lg { --face: 48px; }
+.face.xl { --face: 84px; }
+/* In a table cell the face sits on the text baseline alongside the name. */
+td.mgr .face, .d-sum .face { margin-right: 7px; }
+.team-nm { display: flex; align-items: center; gap: 9px; }
 .field-table th.sortable { cursor: pointer; user-select: none; }
 .field-table th.sorted { color: var(--ink); }
 .field-table .arr { font-size: 8px; margin-left: 4px; vertical-align: 1px; }
@@ -251,7 +267,12 @@ tr.owned td { background: color-mix(in srgb, var(--c) 13%, transparent); }
 tr.owned td:first-child { box-shadow: inset 4px 0 0 var(--c); }
 .field-table tr.out td { opacity: .7; }
 .field-table td.g { font-weight: 600; }
-.mtag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 5px; white-space: nowrap; }
+.mtag {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  width: 8.5em; max-width: 100%; padding: 2px 8px; border-radius: 5px;
+  font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mtag .mt-n { overflow: hidden; text-overflow: ellipsis; }
 .mtag b { font-size: 9px; letter-spacing: .04em; padding: 0 4px; border-radius: 3px; background: rgba(255,255,255,.28); }
 .show-sm { display: none; }
 @media (max-width: 520px) {
@@ -260,7 +281,7 @@ tr.owned td:first-child { box-shadow: inset 4px 0 0 var(--c); }
   .field-table th, .field-table td, .bubble-table th, .bubble-table td { padding: 7px 5px; }
   .bubble-table td.g { white-space: normal; }
   .field-table td.g { white-space: normal; }
-  .mtag { font-size: 10.5px; padding: 1px 6px; }
+  .mtag { font-size: 10.5px; padding: 1px 6px; width: 8em; }
 }
 
 /* Cut tab */
@@ -303,6 +324,27 @@ tr.owned td:first-child { box-shadow: inset 4px 0 0 var(--c); }
 [data-theme='arena'] .clock { background: linear-gradient(90deg, #5b21b6, #7c3aed); }
 .clock.me { background: var(--accent); color: #17140a; }
 .clock .big { font-family: var(--head-font); font-size: 1.45rem; font-weight: 700; }
+.clock-main { flex: 1; min-width: 0; }
+/* Auto draft is easy to switch on and then forget, so the banner says so from any tab. */
+.autorow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; font-weight: 600; }
+.autorow > span { display: inline-flex; align-items: center; }
+/* The admin's controls: spelled out where there is room, behind a gear where there is not. */
+.gear {
+  display: none; flex: none; width: 38px; height: 38px; border-radius: 50%; cursor: pointer;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  background: color-mix(in srgb, currentColor 15%, transparent); color: inherit;
+  place-items: center;
+}
+.gear svg { width: 19px; height: 19px; }
+.admin-wide { display: contents; }
+@media (max-width: 860px) {
+  /* Out of the flow, in the banner's top corner, so it never pushes the text around. */
+  .clock { position: relative; }
+  .clock:has(.gear) .clock-main { padding-right: 46px; }
+  .gear { display: grid; position: absolute; top: 12px; right: 12px; }
+  .admin-wide { display: none; }
+}
+.srow-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; text-align: left; }
 .draft-layout > * { min-width: 0; }
 .draft-layout { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; gap: 16px; align-items: start; }
 .players { max-height: calc(100vh - 230px); display: flex; flex-direction: column; }
@@ -374,6 +416,16 @@ tr.owned td:first-child { box-shadow: inset 4px 0 0 var(--c); }
 .pill.bad { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
 .people-list { border-top: 1px solid var(--line); margin-top: 10px; }
 .person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+/* The roster: tick who is playing this one. */
+.roster { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.rrow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.rrow:last-child { border-bottom: none; }
+.rrow input[type=checkbox] { flex: none; width: 20px; height: 20px; }
+.rname { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-weight: 600; }
+.rname .tiny { font-weight: 400; }
+.rpin { flex: none; width: 5.5em; text-align: center; }
+.rrow:not(.on) .face, .rrow:not(.on) .rname { opacity: .5; }
+.rrow:not(.on) .rpin { visibility: hidden; }
 .person.locked { background: color-mix(in srgb, var(--bad) 7%, transparent); box-shadow: inset 4px 0 0 var(--bad); }
 .pinfo { min-width: 0; }
 .pact { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -502,14 +554,15 @@ i.here { display: inline-block; width: 7px; height: 7px; border-radius: 50%; bac
 #orderNote { margin: 8px 0 0; }
 .acct-id { display: flex; align-items: center; gap: 14px; }
 .acct-id .nm2 { font-weight: 700; font-size: 17px; }
-.me-av.lg { width: 48px; height: 48px; font-size: 19px; }
+.photo-row { display: flex; align-items: flex-start; gap: 16px; }
+.photo-txt { flex: 1; min-width: 0; }
+.photo-txt b { font-size: 15px; }
 ol.tight { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
 ol.tight li { line-height: 1.45; }
 #notifCard .switchrow:last-of-type { border-bottom: none; }
 #notifCard .pad .btn { flex: none; }
 .switchrow .btn { flex: none; white-space: nowrap; align-self: center; }
 .me-row { display: flex; align-items: center; gap: 12px; padding: 12px 20px 14px; border-bottom: 1px solid var(--line); }
-.me-av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; font-family: var(--head-font); font-size: 17px; flex: none; }
 .me-row .nm2 { font-weight: 700; font-size: 16px; }
 .seg2 { display: flex; gap: 4px; margin-left: auto; background: var(--bg-2); padding: 3px; border-radius: 9px; }
 .seg2 button { font: inherit; font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 7px; color: var(--muted); background: none; border: 0; cursor: pointer; }
@@ -554,7 +607,7 @@ ol.tight li { line-height: 1.45; }
 .srow .val + .tick { margin-left: 10px; }
 .sheet h4 .h4-hint { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--muted); margin-left: 8px; font-size: 11px; }
 .sheet-foot { padding: 12px 20px 4px; border-top: 1px solid var(--line); margin-top: 6px; }
-.sheet-foot .btn { width: 100%; justify-content: center; }
+.sheet-foot .btn { width: 100%; justify-content: center; min-height: 46px; font-size: 15.5px; }
 .sheet { touch-action: pan-y; max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; will-change: transform; }
 .sheet-ver { margin: 14px 0 2px; text-align: center; font-size: 11.5px; color: var(--muted); }
 .grabber { cursor: grab; }
@@ -680,14 +733,12 @@ ol.tight li { line-height: 1.45; }
 :root[data-theme='midnight'] .toast { background: rgba(60,60,62,.96); color: #fff; border-radius: 999px; font-weight: 590; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 
 /* Chrome. */
-:root[data-theme='midnight'] .topbar, :root[data-theme='midnight'] .room-bar {
+:root[data-theme='midnight'] .topbar {
   background: color-mix(in srgb, var(--bg) 80%, transparent);
   -webkit-backdrop-filter: saturate(1.8) blur(20px); backdrop-filter: saturate(1.8) blur(20px);
   color: var(--ink); border-bottom: 1px solid var(--line);
 }
 :root[data-theme='midnight'] .topbar a, :root[data-theme='midnight'] .topbar select, :root[data-theme='midnight'] .topbar button { color: var(--ink); }
-:root[data-theme='midnight'] .room-bar { box-shadow: none; }
-:root[data-theme='midnight'] .room-x { background: var(--fill, rgba(255,255,255,.1)); color: var(--ink); }
 :root[data-theme='midnight'] .topbar select { background: var(--bg-2); border-color: transparent; border-radius: 10px; }
 :root[data-theme='midnight'] .brand span { font-weight: 650; letter-spacing: -.02em; }
 :root[data-theme='midnight'] .brand svg { color: var(--brand); }
@@ -767,14 +818,17 @@ ol.tight li { line-height: 1.45; }
   .draftsheet .list { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   /* Room under the board so the panel at its lowest rest never hides the last row. */
   .draft-layout .board-pane { margin-bottom: calc(22svh + 12px); }
+  /* Bar and tabs are one strip, so there is a wide target to pull on. */
+  .ds-head { flex: none; touch-action: none; -webkit-user-select: none; user-select: none; }
   .ds-grab {
-    appearance: none; border: 0; background: none; width: 100%; min-height: 44px; padding: 8px 0 6px;
-    display: grid; place-items: center; cursor: grab; touch-action: none; flex: none;
-    -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent;
+    appearance: none; border: 0; background: none; width: 100%; min-height: 32px; padding: 9px 0 4px;
+    display: grid; place-items: center; cursor: grab; touch-action: none;
+    -webkit-tap-highlight-color: transparent;
   }
   .ds-grab::before { content: ''; width: 38px; height: 5px; border-radius: 3px; background: var(--line); }
-  .ds-grab:active { cursor: grabbing; }
+  .ds-head:active .ds-grab { cursor: grabbing; }
   .ds-seg, .ds-filters { margin: 0 14px; flex: none; }
+  .ds-seg { margin-bottom: 10px; }
   .ds-filters { display: flex; align-items: center; gap: 8px; margin-top: 10px; margin-bottom: 10px; }
 }
 /* Desktop keeps the two columns and none of the sheet behaviour. */
@@ -831,7 +885,7 @@ ol.tight li { line-height: 1.45; }
    and the round rail stay put while the rest scrolls. */
 .tb-wrap { position: relative; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .tb {
-  display: grid; grid-template-columns: 26px repeat(var(--cols), var(--tw, 92px));
+  display: grid; grid-template-columns: 26px repeat(var(--cols), var(--tw, 98px));
   gap: 6px; padding: 0 10px 10px; align-content: start; width: max-content; min-width: 100%;
 }
 .tb-cnr { position: sticky; left: 0; top: 0; z-index: 4; background: var(--bg); }
@@ -839,7 +893,6 @@ ol.tight li { line-height: 1.45; }
   position: sticky; top: 0; z-index: 2; background: var(--bg);
   display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 7px; min-width: 0;
 }
-.tb-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 800; letter-spacing: .02em; }
 .tb-nm { font-size: 10.5px; font-weight: 600; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-mgr.me .tb-nm { color: var(--ink); }
 .tb-nm i.here { width: 6px; height: 6px; margin-left: 4px; }
@@ -851,9 +904,14 @@ ol.tight li { line-height: 1.45; }
 .tb-rd i { font-style: normal; font-size: 7.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .8; }
 .tb-rd.sub { color: var(--accent); }
 .tb-tile {
-  border-radius: 11px; min-height: 52px; padding: 5px 7px 6px; overflow: hidden;
-  display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  border-radius: 11px; min-height: 58px; padding: 5px 7px 6px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 0; min-width: 0;
 }
+/* The pick number sits out of the way on the right, so the name gets both full lines. */
+.tb-top { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; min-width: 0; }
+.tb-first, .tb-last { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-first { font-size: 11.5px; font-weight: 560; line-height: 1.25; min-width: 0; }
+.tb-last { font-size: 12px; font-weight: 680; line-height: 1.2; margin-bottom: 1px; }
 .tb-tile.took {
   background: color-mix(in srgb, var(--mgr) 15%, var(--card));
   box-shadow: inset 3px 0 0 var(--mgr), inset 0 0 0 1px color-mix(in srgb, var(--mgr) 28%, transparent);
@@ -867,11 +925,10 @@ ol.tight li { line-height: 1.45; }
 }
 @keyframes tbnow { 50% { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .tb-tile.now { animation: none; } }
-.tb-pk { font-size: 9.5px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
-.tb-g { font-size: 11.5px; font-weight: 640; line-height: 1.2; }
+.tb-pk { flex: none; font-size: 9.5px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tb-tee { font-size: 9.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-on { font-size: 9px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
-@media (min-width: 861px) { .tb { --tw: 104px; } .tb-tile { min-height: 56px; } .tb-g { font-size: 12.5px; } }
+@media (min-width: 861px) { .tb { --tw: 112px; } .tb-tile { min-height: 62px; } .tb-first { font-size: 12px; } .tb-last { font-size: 13px; } }
 
 /* ---------- the draft room ----------
    A page of its own: the app's bars step aside so the board and the panel get the screen. */
@@ -881,22 +938,22 @@ body.in-room #app { min-height: 0; max-width: none; padding: 0; }
 body.in-room .toast { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 body.in-room .updbar { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .room { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
-.room-bar {
-  flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px;
-  padding-top: calc(8px + env(safe-area-inset-top, 0px));
-  background: var(--brand); color: var(--brand-ink); box-shadow: 0 2px 10px rgba(0,0,0,.12);
+/* A thin line above the banner: the way out, and which tournament this is. */
+.room-top {
+  flex: none; display: flex; align-items: center; gap: 12px;
+  padding: calc(8px + env(safe-area-inset-top, 0px)) 14px 2px;
 }
 .room-x {
-  flex: none; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
-  background: color-mix(in srgb, #fff 16%, transparent); color: inherit; display: grid; place-items: center;
+  flex: none; width: 38px; height: 38px; border-radius: 50%; border: 0; cursor: pointer;
+  background: var(--bg-2); color: var(--ink); display: grid; place-items: center;
 }
-.room-x svg { width: 19px; height: 19px; }
-.room-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.room-id b { font-family: var(--head-font); font-size: 15.5px; font-weight: 650; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.room-id span { font-size: 11.5px; opacity: .82; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.room-id i.here { margin-left: 0; margin-right: 3px; }
-.room-right { flex: none; display: flex; align-items: center; gap: 8px; }
-.room-me { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 800; text-decoration: none; }
+.room-x svg { width: 20px; height: 20px; }
+.room-name {
+  margin: 0; min-width: 0; flex: 1;
+  font-family: var(--head-font); font-size: 19px; font-weight: 650; letter-spacing: -.015em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.room-signin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 16px 12px; font-size: 13px; color: var(--muted); }
 .room-body { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .room-body > *, .room .draft-layout { min-width: 0; }
 .room-body > #clock { flex: none; padding: 10px 12px 0; }
@@ -904,10 +961,13 @@ body.in-room .updbar { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .room .tb-wrap { flex: 1; min-width: 0; min-height: 0; }
 @media (max-width: 860px) {
   .room .draft-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: stretch; }
-  body.in-room .draftsheet { bottom: var(--kb, 0px); max-height: calc(100dvh - var(--kb, 0px) - 10px); border-radius: 18px 18px 0 0; }
+  body.in-room .draftsheet { bottom: var(--kb, 0px); max-height: min(calc(100dvh - var(--kb, 0px) - 10px), var(--ds-max, 94svh)); border-radius: 18px 18px 0 0; }
   .room .board-pane { margin-bottom: 0; }
-  /* Room under the lowest round so the panel at its lowest rest never buries it. */
-  .room .tb { padding-bottom: calc(20svh + 16px); }
+  /* The board leaves as much room underneath as the panel is taking, so the last round can
+     always be scrolled up into the strip you can see, whatever height the panel is resting at. */
+  .room .tb { padding-bottom: calc(var(--ds-h, 60svh) + 24px); }
+  .room-body > #clock { padding: 8px 12px 0; }
+  .room .clock { margin-bottom: 10px; }
 }
 @media (min-width: 861px) {
   .room-body { overflow: hidden; }
@@ -936,7 +996,7 @@ body.in-room .updbar { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 .lob-order { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .lob-order li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .lob-order li:last-child { border-bottom: none; }
-.lob-av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11.5px; font-weight: 750; }
+.lob-n2 { flex: none; width: 1.4ch; text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .lob-nm { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lob-nm i { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-left: 7px; }
 .lob-n { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }

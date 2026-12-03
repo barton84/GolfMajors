@@ -118,6 +118,19 @@ function mgrColor(draft, managerId) {
   return m.color ? [m.color, m.colorText || '#fff'] : PALETTE[i % PALETTE.length];
 }
 const mgrDot = (draft, id) => `<i class="mdot" style="background:${mgrColor(draft, id)[0]}"></i>`;
+
+// One manager's face, or their initials in their colour when they have not put a photo up.
+// The version in the URL changes with the photo, so the browser can cache it for good.
+const avatarUrl = (a) => (a ? `/api/avatar/${encodeURIComponent(a.slug)}?v=${a.v}` : null);
+function mgrFace(draft, id, cls = '') {
+  const m = (draft.managers || []).find((x) => x.id === id);
+  const [bg, fg] = mgrColor(draft, id);
+  const name = m?.name || '';
+  const url = avatarUrl(m?.avatar);
+  return url
+    ? `<span class="face ${cls}" style="background:${bg}"><img src="${esc(url)}" alt="" loading="lazy" decoding="async" /></span>`
+    : `<span class="face ${cls}" style="background:${bg};color:${fg}">${esc(initials(name))}</span>`;
+}
 // Two letters, so Chase and Cody don't both come out as C.
 const initials = (name) => {
   const w = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -387,7 +400,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.02';
+const APP_VERSION = '2026.12.03.2';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -408,7 +421,7 @@ const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 // The draft panel rests at one of three heights, and drags between them. Peek leaves the board
 // in full view; half is the normal working height; full is for scanning the field.
-const SHEET_STOPS = [0.18, 0.56, 0.92];
+const SHEET_STOPS = [0.18, 0.6, 0.94];
 let sheetAt = 1;
 const sheetStop = () => sheetAt;
 function openSheet(i, animate = true) {
@@ -416,37 +429,52 @@ function openSheet(i, animate = true) {
   if (!el) return;
   sheetAt = Math.max(0, Math.min(SHEET_STOPS.length - 1, i));
   el.classList.toggle('no-anim', !animate);
-  el.style.setProperty('--ds-h', `${Math.round(SHEET_STOPS[sheetAt] * 100)}svh`);
+  // On the root rather than the panel, so the board can pad itself by the same amount and
+  // every round stays reachable however high the panel is resting.
+  document.documentElement.style.setProperty('--ds-h', `${Math.round(SHEET_STOPS[sheetAt] * 100)}svh`);
   el.dataset.stop = sheetAt;
   if (!animate) requestAnimationFrame(() => el.classList.remove('no-anim'));
 }
 // Dragging the handle moves the panel with your finger and then settles on the nearest stop.
 function makeSheetDraggable(el, grab) {
-  let startY = 0, startH = 0, dragging = false, moved = false;
+  let startY = 0, startH = 0, dragging = false, moved = false, onTab = false;
   const h = () => el.getBoundingClientRect().height;
-  // The pointer is captured the moment it lands on the handle. Waiting until it had moved
-  // meant a quick flick left the handle before the first move arrived, and the drag never
-  // started. Capturing up front keeps every move coming here, however fast the finger goes.
+  // The pointer is captured the moment it lands on the bar. Waiting until it had moved meant a
+  // quick flick left the bar before the first move arrived, and the drag never started. A press
+  // that starts on a tab is left alone until it turns into a drag, so a tap is still a tap.
   grab.addEventListener('pointerdown', (e) => {
     dragging = true; moved = false; startY = e.clientY; startH = h();
+    onTab = !!e.target.closest('#viewSeg');
     el.classList.add('dragging');
-    try { grab.setPointerCapture(e.pointerId); } catch {}
-    e.preventDefault();
+    if (!onTab) {
+      try { grab.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+    }
   });
   grab.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const dy = startY - e.clientY;
-    if (Math.abs(dy) > 4) moved = true;
+    if (Math.abs(dy) > 4 && !moved) {
+      moved = true;
+      if (onTab && !grab.hasPointerCapture(e.pointerId)) { try { grab.setPointerCapture(e.pointerId); } catch {} }
+    }
     if (!moved) return;
     const px = Math.max(90, Math.min(innerHeight * 0.94, startH + dy));
-    el.style.setProperty('--ds-h', `${Math.round(px)}px`);
+    document.documentElement.style.setProperty('--ds-h', `${Math.round(px)}px`);
   });
   const end = (e) => {
     if (!dragging) return;
     dragging = false;
     el.classList.remove('dragging');
     if (e && grab.hasPointerCapture(e.pointerId)) grab.releasePointerCapture(e.pointerId);
-    if (!moved) { openSheet(sheetAt === SHEET_STOPS.length - 1 ? 0 : sheetAt + 1); return; }
+    // A press that went nowhere: on the bar that cycles the height, on a tab it is just a tap.
+    if (!moved) { if (!onTab) openSheet(sheetAt === SHEET_STOPS.length - 1 ? 0 : sheetAt + 1); return; }
+    // A drag that started on a tab must not also switch tab when the finger lifts.
+    if (onTab) {
+      const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+      grab.addEventListener('click', swallow, true);
+      setTimeout(() => grab.removeEventListener('click', swallow, true), 0);
+    }
     const frac = h() / innerHeight;
     let best = 0;
     SHEET_STOPS.forEach((v, i) => { if (Math.abs(v - frac) < Math.abs(SHEET_STOPS[best] - frac)) best = i; });
@@ -516,7 +544,7 @@ function renderLobby(draft) {
     const adminRow = isAdmin() && open
       ? `<div class="row" style="gap:8px">${live
         ? `<button class="btn sm" id="pauseDraft" ${GHOST}>Pause the draft</button>`
-        : `<button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Start again' : 'Start the draft'}</button>`}</div>`
+        : `<button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Resume' : 'Start the draft'}</button>`}</div>`
       : '';
 
     const fmt = [
@@ -560,12 +588,12 @@ function renderLobby(draft) {
       <section class="card pad stack">
         <h2 class="lob-h">Draft order</h2>
         <ol class="lob-order">${state.order.map((id, i) => {
-          const [bg, fg] = mgrColor(state, id);
           const n = byMgr(id).length;
           const you = m && m.managerId === id;
           const onNow = c && c.managerId === id;
           return `<li class="${you ? 'me' : ''} ${onNow ? 'now' : ''}">
-            <span class="lob-av" style="background:${bg};color:${fg}">${i + 1}</span>
+            <span class="lob-n2">${i + 1}</span>
+            ${mgrFace(state, id, 'sm')}
             <span class="lob-nm">${esc(mgrName(state, id))}${you ? '<i>you</i>' : ''}${open && present.has(id) ? '<i class="here" aria-label="in the draft room"></i>' : ''}</span>
             <span class="lob-n">${onNow && live ? '<b>on the clock</b>' : done || !n ? '' : `${n} of ${s.rounds}`}</span></li>`;
         }).join('')}</ol>
@@ -609,23 +637,25 @@ function renderDraftRoom(draft) {
   const adminLists = {}; // managerId -> { pick, keys } for picking on someone's behalf
   app.innerHTML = `
     <div class="room">
-      <header class="room-bar">
+      <header class="room-top">
         <button type="button" class="room-x" id="roomClose" aria-label="Leave the draft room">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
-        <div class="room-id"><b>${esc(draft.name)}</b><span id="dMeta"></span></div>
-        <div class="room-right" id="whoami"></div>
+        <h2 class="room-name">${esc(draft.name)}</h2>
       </header>
       <div class="room-body">
         <div id="clock"></div>
+        <div id="whoami"></div>
         <div class="draft-layout">
           <section class="board-pane"><div class="tb-wrap" id="board"></div></section>
           <section class="card players draftsheet" id="dsheet">
-            <button type="button" class="ds-grab" id="dsGrab" aria-label="Resize the panel"></button>
-            <div class="seg ds-seg" id="viewSeg">
-              <button type="button" data-view="all" class="on">Players</button>
-              <button type="button" data-view="mine">Queue <span id="watchCount"></span></button>
-              <button type="button" data-view="team">Team</button>
+            <div class="ds-head" id="dsHead">
+              <button type="button" class="ds-grab" id="dsGrab" aria-label="Resize the panel"></button>
+              <div class="seg ds-seg" id="viewSeg">
+                <button type="button" data-view="all" class="on">Players</button>
+                <button type="button" data-view="mine">Queue <span id="watchCount"></span></button>
+                <button type="button" data-view="team">Team</button>
+              </div>
             </div>
             <div class="ds-filters" id="dsFilters">
               <button type="button" class="ds-search" id="searchBtn" aria-label="Search golfers">${SEARCH_ICON}</button>
@@ -642,7 +672,9 @@ function renderDraftRoom(draft) {
   $('#roomClose').onclick = () => { store.del(`inroom:${state.id}`); go(`#/d/${state.id}/draft`); };
 
   openSheet(draft.status === 'setup' || draft.status === 'drafting' ? 1 : 0, false);
-  makeSheetDraggable($('#dsheet'), $('#dsGrab'));
+  // The bar and the Players/Queue/Team row are both drag surfaces, so there is a wide strip to
+  // pull on. A tap on a tab still just changes tab.
+  makeSheetDraggable($('#dsheet'), $('#dsHead'));
   $('#search').oninput = (e) => { search = e.target.value.toLowerCase(); drawPlayers(); };
   $('#searchBtn').onclick = () => {
     const box = $('#search');
@@ -734,42 +766,35 @@ function renderDraftRoom(draft) {
     return k ? state.field.find((g) => g.key === k) : null;
   };
 
-  // The room bar has no space for a name and two buttons, so signed in is an initialled chip
-  // that opens the Account page, and signed out is a single button.
+  // Signed in, the room says nothing about who you are: the clock banner and your own column
+  // on the board do that, and the space is better spent on the draft. Signed out, there has to
+  // be a way in, so that is all this strip is for.
   function drawWho() {
-    const m = me(state);
-    if (!$('#whoami')) return;
-    if (m) {
-      const [bg, fg] = mgrColor(state, m.managerId);
-      $('#whoami').innerHTML = `<a class="room-me" href="#/d/${state.id}/account" style="background:${bg};color:${fg}" title="${esc(mgrName(state, m.managerId))}" aria-label="You are ${esc(mgrName(state, m.managerId))}">${esc(initials(mgrName(state, m.managerId)))}</a>`;
-    } else {
-      $('#whoami').innerHTML = `<button class="btn sm primary" id="iAm">Sign in</button>`;
-      $('#iAm').onclick = () => identify(state).then(drawAll);
-    }
+    const el = $('#whoami');
+    if (!el) return;
+    if (me(state)) { el.innerHTML = ''; el.hidden = true; return; }
+    el.hidden = false;
+    el.className = 'room-signin';
+    el.innerHTML = `<span>Sign in to draft and build a queue.</span><button class="btn sm primary" id="iAm">Sign in</button>`;
+    $('#iAm').onclick = () => identify(state).then(drawAll);
   }
   function drawClock() {
     if (!$('#clock')) return;      // the user has navigated away
     const c = state.onClock;
     const m = me(state);
-    // One quiet line under the tournament name: where the draft is up to, and how many of us
-    // are in here.
-    const present = new Set(state.present || []);
-    const liveDraft = state.status === 'setup' || state.status === 'drafting';
-    const bits = [];
-    if (state.status === 'setup') bits.push(state.picks.length ? 'Paused' : 'Not started');
-    else if (!liveDraft) bits.push('Complete');
-    if (c && state.status === 'drafting') bits.push(`Round ${c.round}, pick ${c.pick}`);
-    bits.push(`${state.picks.length} of ${state.totalPicks} picks`);
-    if (liveDraft && present.size) bits.push(`<i class="here"></i>${present.size} of ${state.managers.length} here`);
-    if ($('#dMeta')) $('#dMeta').innerHTML = bits.join(' &middot; ');
     const el = $('#clock');
+    // Auto draft is easy to switch on and then forget about, so the banner says so from
+    // whichever tab you are on, with the way to switch it off right there.
+    const autoRow = m && auto && state.status !== 'final'
+      ? `<div class="autorow"><span>You are on auto draft</span><button class="btn sm" id="autoOff" ${GHOST}>Turn off</button></div>`
+      : '';
     if (state.status === 'setup') {
       // Picks already on the board means this is a pause, not a draft that has yet to begin.
       const paused = state.picks.length > 0;
-      el.innerHTML = `<div class="clock"><div><div class="big">${paused ? 'Draft paused' : "Draft hasn't started"}</div><div class="small">${paused
+      el.innerHTML = `<div class="clock"><div class="clock-main"><div class="big">${paused ? 'Draft paused' : "Draft hasn't started"}</div><div class="small">${paused
         ? `${state.picks.length} picks are safe. The admin is sorting something out and will start it again shortly.`
-        : 'The admin will open the draft when everyone is ready.'} This page updates on its own.</div></div>
-        ${isAdmin() ? `<div class="row" style="gap:8px"><button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Start again' : 'Start draft'}</button></div>` : ''}</div>`;
+        : 'The admin will open the draft when everyone is ready.'} This page updates on its own.</div>${autoRow}</div>
+        ${isAdmin() ? `<div class="row" style="gap:8px"><span class="admin-wide"><button class="btn sm" id="startDraft" ${GHOST}>${paused ? 'Resume' : 'Start draft'}</button></span><button type="button" class="gear" id="adminGear" aria-label="Draft controls">${GEAR_ICON}</button></div>` : ''}</div>`;
       if ($('#startDraft')) $('#startDraft').onclick = () => guard(async () => {
         state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'drafting' });
         toast(paused ? 'Draft is running again.' : 'Draft started.');
@@ -795,8 +820,8 @@ function renderDraftRoom(draft) {
         const g = cached?.keys ? topAvailable(cached.keys) : null;
         if (g) quick = `<div class="quick"><span class="small">Top of ${esc(mgrName(state, c.managerId))}'s list</span><button class="btn accent" data-quick="${esc(g.key)}">Pick ${esc(g.name)} for them</button></div>`;
       }
-      el.innerHTML = `<div class="clock ${mine ? 'me' : ''}"><div><div class="small">Round ${c.round}, pick ${c.pick}${c.round > state.settings.starters ? ' (substitute round)' : ''}</div><div class="big">${mine ? "You're on the clock" : `On the clock: ${esc(mgrName(state, c.managerId))}`}</div></div>
-        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<button class="btn sm" id="nudge" ${GHOST}>Nudge</button><button class="btn sm" id="pauseDraft" ${GHOST}>Pause</button><button class="btn sm" id="undo" ${GHOST}>Undo last pick</button>` : ''}</div></div>`;
+      el.innerHTML = `<div class="clock ${mine ? 'me' : ''}"><div class="clock-main"><div class="small">Round ${c.round}, pick ${c.pick}${c.round > state.settings.starters ? ' (substitute round)' : ''}</div><div class="big">${mine ? "You're on the clock" : `On the clock: ${esc(mgrName(state, c.managerId))}`}</div>${autoRow}</div>
+        <div class="row" style="gap:8px">${quick}${isAdmin() ? `<span class="admin-wide"><button class="btn sm" id="nudge" ${GHOST}>Nudge</button><button class="btn sm" id="pauseDraft" ${GHOST}>Pause</button><button class="btn sm" id="undo" ${GHOST}>Undo last pick</button></span><button type="button" class="gear" id="adminGear" aria-label="Draft controls">${GEAR_ICON}</button>` : ''}</div></div>`;
       if ($('#pauseDraft')) $('#pauseDraft').onclick = () => guard(async () => {
         state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'setup' });
         toast('Draft paused. Nobody can pick until you start it again.');
@@ -809,8 +834,14 @@ function renderDraftRoom(draft) {
       });
       if ($('#undo')) $('#undo').onclick = () => guard(async () => { if (await confirmBox('Undo last pick?', 'This removes the most recent pick.', 'Undo')) { state = await api('POST', `/admin/draft/${state.id}/undo`); drawAll(); } });
     } else {
-      el.innerHTML = `<div class="clock"><div><div class="big">The draft is complete</div><div class="small">Good luck, everyone.</div></div><a class="btn accent" href="#/d/${state.id}/leaderboard">View leaderboard</a></div>`;
+      el.innerHTML = `<div class="clock"><div class="clock-main"><div class="big">The draft is complete</div><div class="small">Good luck, everyone.</div></div><a class="btn accent" href="#/d/${state.id}/leaderboard">View leaderboard</a></div>`;
     }
+    if ($('#autoOff')) $('#autoOff').onclick = () => setAuto(false);
+    if ($('#adminGear')) $('#adminGear').onclick = () => adminMenu();
+    // However high the panel is pulled, it stops short of the banner: who is on the clock is
+    // the one thing in the room that should never be covered up.
+    const box = el.getBoundingClientRect();
+    if (box.height) document.documentElement.style.setProperty('--ds-max', `${Math.max(220, Math.round(innerHeight - box.bottom - 8))}px`);
   }
   function drawPlayers() {
     const list = $('#plist');
@@ -837,7 +868,9 @@ function renderDraftRoom(draft) {
     }
 
     const matchSearch = (g) => !search || g.name.toLowerCase().includes(search);
-    const star = (g) => (canStar ? `<button type="button" class="star ${starred.has(g.key) ? 'on' : ''}" data-star="${esc(g.key)}" aria-label="${starred.has(g.key) ? 'Remove from my queue' : 'Add to my queue'}">${starred.has(g.key) ? '&#9733;' : '&#9734;'}</button>` : '');
+    // No star on someone already drafted: you cannot queue him, and offering it reads as a bug.
+    // The Queue keeps its stars so you can clear out whoever got taken.
+    const star = (g, always = false) => (canStar && (always || !taken.has(g.key)) ? `<button type="button" class="star ${starred.has(g.key) ? 'on' : ''}" data-star="${esc(g.key)}" aria-label="${starred.has(g.key) ? 'Remove from my queue' : 'Add to my queue'}">${starred.has(g.key) ? '&#9733;' : '&#9734;'}</button>` : '');
     // Right-hand side of a row: the Draft button, or who took him and in which round.
     const action = (g) => {
       const t = taken.get(g.key);
@@ -852,10 +885,10 @@ function renderDraftRoom(draft) {
       if (state.showSalaries !== false && g.salary) bits.push(`<span class="sal">${fmtSalary(g.salary)}</span>`);
       return bits.length ? `<span class="ds-meta">${bits.join('')}</span>` : '';
     };
-    const row = (g, n, extra = '') => `<div class="player ds-row ${taken.has(g.key) ? 'gone' : ''}">
+    const row = (g, n, extra = '', keepStar = false) => `<div class="player ds-row ${taken.has(g.key) ? 'gone' : ''}">
       <span class="ds-n">${n ?? ''}</span>
       <span class="ds-name"><span class="nm">${esc(g.name)}</span>${meta(g)}</span>
-      ${extra}${star(g)}${action(g)}</div>`;
+      ${extra}${star(g, keepStar)}${action(g)}</div>`;
     const empty = (text) => `<div class="pad muted small">${text}</div>`;
 
     if (view === 'mine') {
@@ -871,7 +904,7 @@ function renderDraftRoom(draft) {
         ? rows.map((g) => {
             const i = watch.indexOf(g.key);
             const moves = `<span class="reorder"><button type="button" data-up="${esc(g.key)}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">&#9650;</button><button type="button" data-down="${esc(g.key)}" ${i === watch.length - 1 ? 'disabled' : ''} aria-label="Move down">&#9660;</button></span>`;
-            return row(g, taken.has(g.key) ? '' : ++rank, moves);
+            return row(g, taken.has(g.key) ? '' : ++rank, moves, true);
           }).join('')
         : empty('Your queue is empty. Tap the star on any golfer under Players to add him.'));
       if ($('#autoDraft')) $('#autoDraft').onchange = (e) => setAuto(e.target.checked);
@@ -915,17 +948,16 @@ function renderDraftRoom(draft) {
     const c = state.onClock;
     const present = new Set(state.present || []);
     const liveDraft = state.status === 'setup' || state.status === 'drafting';
-    // "Scottie Scheffler" in a 92px tile is "S. Scheffler".
-    const shortName = (name) => {
+    // Two lines rather than an initial: first name on top, the rest underneath.
+    const split = (name) => {
       const bits = String(name).replace(/\s*\(a\)$/, '').trim().split(/\s+/);
-      return bits.length > 1 ? `${bits[0][0]}. ${bits.slice(1).join(' ')}` : name;
+      return bits.length > 1 ? [bits[0], bits.slice(1).join(' ')] : ['', bits[0] || name];
     };
     let html = `<div class="tb" style="--cols:${n}"><div class="tb-cnr"></div>`;
     state.order.forEach((id) => {
-      const [bg, fg] = mgrColor(state, id);
       const name = mgrName(state, id);
       html += `<div class="tb-mgr ${m && m.managerId === id ? 'me' : ''}">
-        <span class="tb-av" style="background:${bg};color:${fg}">${esc(initials(name))}</span>
+        ${mgrFace(state, id, 'sm')}
         <span class="tb-nm">${esc(name)}${liveDraft && present.has(id) ? '<i class="here" aria-label="in the draft room"></i>' : ''}</span></div>`;
     });
     for (let r = 1; r <= state.settings.rounds; r++) {
@@ -939,13 +971,15 @@ function renderDraftRoom(draft) {
         const [bg] = mgrColor(state, id);
         if (p) {
           const g = state.field.find((f) => f.key === p.key);
+          const [first, last] = split(p.name);
           html += `<div class="tb-tile took ${mineCell ? 'mine' : ''}" style="--mgr:${bg}">
-            <span class="tb-pk">${pickNo}</span><span class="tb-g">${esc(shortName(p.name))}</span>
+            <span class="tb-top"><span class="tb-first">${esc(first)}</span><span class="tb-pk">${pickNo}</span></span>
+            <span class="tb-last">${esc(last)}</span>
             ${g?.teeTime ? `<span class="tb-tee">${esc(fmtTee(g.teeTime))}</span>` : ''}</div>`;
         } else if (now) {
-          html += `<div class="tb-tile now"><span class="tb-pk">${pickNo}</span><span class="tb-on">On the clock</span></div>`;
+          html += `<div class="tb-tile now"><span class="tb-top"><span></span><span class="tb-pk">${pickNo}</span></span><span class="tb-on">On the clock</span></div>`;
         } else {
-          html += `<div class="tb-tile open ${mineCell ? 'mine' : ''}" style="--mgr:${bg}"><span class="tb-pk">${pickNo}</span></div>`;
+          html += `<div class="tb-tile open ${mineCell ? 'mine' : ''}" style="--mgr:${bg}"><span class="tb-top"><span></span><span class="tb-pk">${pickNo}</span></span></div>`;
         }
       });
     }
@@ -980,6 +1014,50 @@ function renderDraftRoom(draft) {
     box.scrollTop = Math.max(0, cur.offsetTop - (tall - cur.offsetHeight) / 2);
   }
   function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
+
+  // On a phone the three admin buttons took half the banner, so they live behind the gear.
+  function adminMenu() {
+    const m = $('#sheet');
+    const running = state.status === 'drafting';
+    const paused = state.status === 'setup' && state.picks.length > 0;
+    const rows = [];
+    if (running) rows.push(['pause', ROOM_ICON.pause, 'Pause the draft', 'Nobody can pick until you start it again']);
+    else if (state.status === 'setup') rows.push(['start', ROOM_ICON.play, paused ? 'Resume the draft' : 'Start the draft', paused ? `${state.picks.length} picks are safe` : 'Opens it for everyone']);
+    if (running) rows.push(['nudge', ROOM_ICON.nudge, `Nudge ${esc(mgrName(state, state.onClock.managerId))}`, 'Sends a notification to whoever is up']);
+    if (state.picks.length) rows.push(['undo', ROOM_ICON.undo, 'Undo last pick', 'Takes the most recent pick off the board']);
+    rows.push(['settings', ROOM_ICON.settings, 'Draft settings', 'Format, order, field and picks']);
+    m.innerHTML = `<div class="grabber"></div><h4>Draft controls</h4>
+      ${rows.map(([k, icon, title, note]) => `<button class="srow" data-act="${k}"><span class="ic">${icon}</span>
+        <span class="srow-txt"><span>${title}</span><span class="tiny muted">${note}</span></span><span class="chev">&rsaquo;</span></button>`).join('')}
+      <div class="sheet-foot"><button class="btn" data-act="cancel">Cancel</button></div>`;
+    openBottomSheet(m);
+    m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
+    $$('[data-act]', m).forEach((b) => (b.onclick = () => {
+      const act = b.dataset.act;
+      m.close();
+      if (act === 'settings') return go(`#/admin/${state.id}`);
+      if (act === 'pause') return guard(async () => {
+        state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'setup' });
+        toast('Draft paused. Nobody can pick until you start it again.');
+        drawAll();
+      });
+      if (act === 'start') return guard(async () => {
+        state = await api('POST', `/admin/draft/${state.id}/status`, { status: 'drafting' });
+        toast(paused ? 'Draft is running again.' : 'Draft started.');
+        drawAll();
+      });
+      if (act === 'nudge') return guard(async () => {
+        const r = await api('POST', `/admin/draft/${state.id}/nudge`);
+        toast(r.sent ? `Nudged ${r.name}.` : `${r.name} has no device signed up for notifications.`);
+      });
+      if (act === 'undo') return guard(async () => {
+        if (await confirmBox('Undo last pick?', 'This removes the most recent pick.', 'Undo')) {
+          state = await api('POST', `/admin/draft/${state.id}/undo`);
+          drawAll();
+        }
+      });
+    }));
+  }
 
   async function pick(key) {
     const g = state.field.find((x) => x.key === key);
@@ -1136,7 +1214,7 @@ function renderLeaderboard(draft) {
     };
     const standings = `<div class="card"><div class="table-wrap"><table class="standings ${wp ? 'has-wp' : ''}">
       <thead><tr><th>Pos</th><th>Manager</th><th class="num">To par</th>${wp ? `<th class="num">Win chance</th><th class="num hide-sm">Top ${wp.paid}</th>` : ''}<th class="num ${wp ? 'hide-sm' : ''}">Strokes</th><th class="num hide-sm">Pick</th></tr></thead><tbody>
-      ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrDot(draft, t.managerId)}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
+      ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrFace(draft, t.managerId, 'xs')}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
         <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num strokes ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
       </tbody></table></div>
 </div>
@@ -1154,13 +1232,13 @@ function renderLeaderboard(draft) {
     const sbOpen = store.get('sbOpen', false);
     const sideBet = sb.length ? `<details class="card disclose" id="sbCard" ${sbOpen ? 'open' : ''}>
       <summary><span class="d-title">Side bet</span>
-        ${sbLead ? `<span class="d-sum">${mgrDot(draft, sbLead.managerId)}${esc(sbLead.manager)} <b class="${parCls(sbLead.golfers[0]?.teamToPar)}">${esc(fmtPar(sbLead.golfers[0]?.teamToPar))}</b></span>` : ''}
+        ${sbLead ? `<span class="d-sum">${mgrFace(draft, sbLead.managerId, 'xs')}${esc(sbLead.manager)} <b class="${parCls(sbLead.golfers[0]?.teamToPar)}">${esc(fmtPar(sbLead.golfers[0]?.teamToPar))}</b></span>` : ''}
         <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>
       </summary>
       ${lb.final && lb.sideBetWinner ? `<p class="d-note"><b>Winner: ${esc(lb.sideBetWinner)}</b></p>` : lb.sideBetTie ? '<p class="d-note">Tied at the top. The admin picks the winner at finalize.</p>' : ''}
       <div class="table-wrap"><table class="standings sb"><thead><tr><th>Pos</th><th>Manager</th><th>Best backup</th><th class="num">Score</th><th class="hide-sm">Next backup</th></tr></thead><tbody>
       ${sb.map((x) => `<tr class="${x.rank === 1 ? 'first' : ''} ${x.managerId === mine ? 'mine' : ''}">
-        <td class="rank">${x.rank}</td><td class="mgr">${mgrDot(draft, x.managerId)}${esc(x.manager)}</td>
+        <td class="rank">${x.rank}</td><td class="mgr">${mgrFace(draft, x.managerId, 'xs')}${esc(x.manager)}</td>
         <td class="g">${esc(x.golfers[0]?.name || '')}${x.golfers[0] && x.golfers[0].status !== 'active' ? ` <span class="badge out">${esc(x.golfers[0].status.toUpperCase())}</span>` : ''}</td>
         <td class="num score ${parCls(x.golfers[0]?.teamToPar)}">${esc(fmtPar(x.golfers[0]?.teamToPar))}</td>
         <td class="hide-sm muted">${x.golfers[1] ? `${esc(x.golfers[1].name)}, ${esc(fmtPar(x.golfers[1].teamToPar))}` : ''}</td></tr>`).join('')}
@@ -1169,7 +1247,7 @@ function renderLeaderboard(draft) {
     // Your own team first, then everyone else in rank order.
     const ordered = mine ? [...lb.teams].sort((a, b) => (b.managerId === mine) - (a.managerId === mine)) : lb.teams;
     const cards = ordered.map((t) => `<article class="card team ${t.managerId === mine ? 'mine' : ''}" id="team-${esc(t.managerId)}">
-      <div class="team-head"><div class="row" style="gap:10px"><span class="rk">${t.rank}</span><div><h3 style="margin:0">${mgrDot(draft, t.managerId)}${esc(t.manager)}</h3><div class="tiny muted">${t.strokes ? `${t.strokes} strokes · ` : ''}${t.strokesComplete ? 'Final' : `${t.lineup.filter((g) => g.status === 'active').length} of ${t.lineup.length} still playing`}${t.replaced.length ? ` · ${t.replaced.map((r) => `${esc(r.name)} WD before start`).join(', ')}` : ''}</div></div></div>
+      <div class="team-head"><div class="row" style="gap:10px"><span class="rk">${t.rank}</span><div><h3 style="margin:0" class="team-nm">${mgrFace(draft, t.managerId, 'sm')}${esc(t.manager)}</h3><div class="tiny muted">${t.strokes ? `${t.strokes} strokes · ` : ''}${t.strokesComplete ? 'Final' : `${t.lineup.filter((g) => g.status === 'active').length} of ${t.lineup.length} still playing`}${t.replaced.length ? ` · ${t.replaced.map((r) => `${esc(r.name)} WD before start`).join(', ')}` : ''}</div></div></div>
       <div class="tot ${parCls(t.toPar)}">${esc(t.toParDisplay)}</div></div>
       <div class="table-wrap"><table><thead><tr><th class="hide-sm">Pos</th><th>Golfer</th><th class="c">Score</th><th class="c hide-sm">Today</th><th class="c">Thru</th><th class="c hide-sm">R1</th><th class="c hide-sm">R2</th><th class="c hide-sm">R3</th><th class="c hide-sm">R4</th><th class="num">Tot</th></tr></thead>
       <tbody>${t.lineup.map((g) => golferRow(g, g.counting ? '' : 'dim')).join('')}
@@ -1295,6 +1373,16 @@ function showTiebreak(lb, managerId) {
   m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
 }
 // ---------- More sheet ----------
+const GEAR_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" aria-hidden="true"><path d="M13.6 2.2a.9.9 0 0 1 .88.72l.35 1.72c.45.17.88.4 1.27.67l1.66-.56a.9.9 0 0 1 1.07.42l1.6 2.77a.9.9 0 0 1-.19 1.13l-1.32 1.14a7.4 7.4 0 0 1 0 1.58l1.32 1.14a.9.9 0 0 1 .19 1.13l-1.6 2.77a.9.9 0 0 1-1.07.42l-1.66-.56c-.4.27-.82.5-1.27.67l-.35 1.72a.9.9 0 0 1-.88.72h-3.2a.9.9 0 0 1-.88-.72l-.35-1.72a7.3 7.3 0 0 1-1.27-.67l-1.66.56a.9.9 0 0 1-1.07-.42l-1.6-2.77a.9.9 0 0 1 .19-1.13l1.32-1.14a7.4 7.4 0 0 1 0-1.58L5.06 9.07a.9.9 0 0 1-.19-1.13l1.6-2.77a.9.9 0 0 1 1.07-.42l1.66.56c.4-.27.82-.5 1.27-.67l.35-1.72a.9.9 0 0 1 .88-.72zM12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/></svg>';
+
+const ROOM_ICON = {
+  pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9.5 5v14M14.5 5v14"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 4.8l12 7.2-12 7.2z"/></svg>',
+  undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h11a5 5 0 0 1 0 10H9"/><path d="M7.5 5.5L4 9l3.5 3.5"/></svg>',
+  nudge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 9a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6z"/><path d="M10.5 19.5a2 2 0 0 0 3 0"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="8" cy="17" r="1.6" fill="currentColor" stroke="none"/></svg>',
+};
+
 const SHEET_ICON = {
   rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   winners: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5.5H5.5A2.5 2.5 0 0 0 8 10M16 5.5h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 13v3M9 20h6M10.5 16h3l.5 4h-4z"/></svg>',
@@ -1421,10 +1509,9 @@ function showMore(draft) {
   const who = me(draft);
   const base = `#/d/${draft.id}`;
   const theme = document.documentElement.dataset.theme || 'golf';
-  const [bg] = who ? mgrColor(draft, who.managerId) : ['#888'];
   m.innerHTML = `<div class="grabber"></div>
     ${who
-      ? `<div class="me-row"><span class="me-av" style="background:${bg}">${esc(who.name.slice(0, 1).toUpperCase())}</span>
+      ? `<div class="me-row">${mgrFace(draft, who.managerId, 'md')}
           <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Signed in on this device</div></div>
           <button class="btn sm" id="sheetSwitch" style="margin-left:auto">Switch</button></div>`
       : `<button class="srow" id="sheetLogin"><span class="ic">${SHEET_ICON.login}</span>Manager login<span class="chev">&rsaquo;</span></button>`}
@@ -1495,7 +1582,7 @@ function paintPending(parts, view) {
     app.innerHTML = `${hero}<div class="card" style="margin-bottom:14px"><div class="sk-wrap"><div class="sk" style="height:20px;width:40%"></div><div class="sk" style="height:26px;width:62%"></div></div></div>${skeleton(8)}`;
     return;
   }
-  if (view === 'room') { app.innerHTML = `<div class="room"><div class="room-bar"></div><div class="room-body">${skeleton(9)}</div></div>`; return; }
+  if (view === 'room') { app.innerHTML = `<div class="room"><div class="room-body">${skeleton(9)}</div></div>`; return; }
   app.innerHTML = hero + skeleton(PENDING_ROWS[view] || 6);
 }
 
@@ -1536,7 +1623,7 @@ function renderCut(draft) {
       return;
     }
     const mgrRows = (c.managers || []).map((m) => `<tr>
-        <td class="mgr">${mgrDot(draft, m.managerId)}${esc(m.manager)}</td>
+        <td class="mgr">${mgrFace(draft, m.managerId, 'xs')}${esc(m.manager)}</td>
         <td class="num"><b>${m.expected.toFixed(1)}</b><span class="muted tiny"> of ${m.golfers.length}</span></td>
         <td class="hide-sm"><div class="chips2">${m.golfers.map((g) => `<span class="gchip ${g.pct === null ? 'out' : g.pct >= 0.9 ? 'safe' : g.pct <= 0.1 ? 'gone' : 'bub'}">${esc(g.name.split(' ').slice(-1)[0])}<b>${g.pct === null ? '-' : pctTxt(g.pct)}</b></span>`).join('')}</div></td>
       </tr>`).join('');
@@ -1683,7 +1770,7 @@ function renderField(draft) {
       ${rows.map((g) => {
         const o = g.owner;
         const [bg, fg] = o ? mgrColor(draft, o.managerId) : [];
-        const mtag = o ? `<span class="mtag" style="background:${bg};color:${fg}">${esc(mgrName(o.managerId))}${o.subFor ? `<b title="Subbed in for ${esc(o.subFor)}">SUB</b>` : o.backup ? '<b>BU</b>' : ''}</span>` : '';
+        const mtag = o ? `<span class="mtag" style="background:${bg};color:${fg}"><span class="mt-n">${esc(mgrName(o.managerId))}</span>${o.subFor ? `<b title="Subbed in for ${esc(o.subFor)}">SUB</b>` : o.backup ? '<b>BU</b>' : ''}</span>` : '';
         const score = g.status === 'active' ? (g.toPar === null ? (started ? '-' : '') : fmtPar(g.toPar)) : `<span class="badge out">${esc(g.status.toUpperCase())}</span>`;
         const thru = g.status !== 'active' ? '' : g.thru || (g.teeTime ? fmtTee(g.teeTime).replace(/^\w+ /, '') : '');
         return `<tr class="${o ? 'owned' : ''} ${g.status !== 'active' ? 'out' : ''}" ${o ? `style="--c:${bg}"` : ''}>
@@ -1806,6 +1893,79 @@ const HOME_STEPS = `<details class="card disclose" id="installHelp">
       <li>Tap Add to Home screen, then Install.</li></ol></div>
   </div></details>`;
 
+// Shrink whatever came out of the camera roll to a small square before it ever leaves the
+// phone: 320px, centre cropped, JPEG. A 4MB photo lands at around 25KB, which keeps the upload
+// quick on a bad signal and the storage honest.
+const AVATAR_PX = 320;
+function squarePhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('No file chosen.'));
+    if (!/^image\//.test(file.type)) return reject(new Error('That file is not an image.'));
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      if (!side) return reject(new Error('That image could not be read.'));
+      const c = document.createElement('canvas');
+      c.width = AVATAR_PX;
+      c.height = AVATAR_PX;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, AVATAR_PX, AVATAR_PX);
+      let out = c.toDataURL('image/jpeg', 0.82);
+      if (out.length > 150 * 1024) out = c.toDataURL('image/jpeg', 0.65);
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be read.')); };
+    img.src = url;
+  });
+}
+
+// The photo card, used both on Account and by the admin on the People page. `save` takes a data
+// URL or null to remove, and resolves with the new avatar stamp.
+function photoCard(el, { name, avatar, save, note, title = 'Photo', extra = null }) {
+  const draw = () => {
+    const url = avatarUrl(avatar);
+    el.innerHTML = `<div class="pad photo-row">
+      <span class="face xl" style="background:var(--bg-2);color:var(--muted)">${url ? `<img src="${esc(url)}" alt="" />` : esc(initials(name))}</span>
+      <div class="photo-txt">
+        <b>${esc(title)}</b>
+        <div class="tiny muted">${note}</div>
+        <div class="row" style="gap:8px;margin-top:10px">
+          <button class="btn sm primary" data-pick>${url ? 'Change photo' : 'Add a photo'}</button>
+          ${url ? '<button class="btn sm danger" data-drop>Remove</button>' : ''}
+          ${extra ? extra.html : ''}
+        </div>
+        <div class="tiny bad" data-err hidden></div>
+      </div>
+      <input type="file" accept="image/*" hidden data-file />
+    </div>`;
+    const err = (msg) => { const e = $('[data-err]', el); e.textContent = msg; e.hidden = !msg; };
+    const busy = (on, label) => { $$('button', el).forEach((b) => (b.disabled = on)); if (on) $('[data-pick]', el).textContent = label; };
+    $('[data-pick]', el).onclick = () => $('[data-file]', el).click();
+    $('[data-file]', el).onchange = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      err('');
+      busy(true, 'Uploading...');
+      try {
+        avatar = await save(await squarePhoto(file));
+        draw();
+        toast('Photo saved.');
+      } catch (ex) { busy(false); err(ex.message); }
+    };
+    if ($('[data-drop]', el)) $('[data-drop]', el).onclick = async () => {
+      if (!await confirmBox('Remove your photo?', 'Your initials go back on the board instead.', 'Remove')) return;
+      busy(true, 'Removing...');
+      try { avatar = await save(null); draw(); toast('Photo removed.'); } catch (ex) { busy(false); err(ex.message); }
+    };
+    if (extra) extra.wire(el);
+  };
+  draw();
+}
+
 function renderAccount(draft) {
   const who = me(draft);
   app.innerHTML = `<div class="hero"><div><h1>Account</h1><div class="meta" id="acctMeta"></div></div></div><div id="acct" class="stack"></div>`;
@@ -1817,7 +1977,6 @@ function renderAccount(draft) {
     return;
   }
 
-  const [bg] = mgrColor(draft, who.managerId);
   let state = null;           // what the server knows: prefs, device count, whether this one is registered
   let sub = null;             // this browser's push subscription
   let busy = false;
@@ -1826,11 +1985,7 @@ function renderAccount(draft) {
 
   app.innerHTML = `<div class="hero"><div><h1>Account</h1></div></div>
     <div class="stack">
-      <div class="card pad acct-id">
-        <span class="me-av lg" style="background:${bg}">${esc(who.name.slice(0, 1).toUpperCase())}</span>
-        <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Signed in on this device</div></div>
-        <button class="btn sm" id="acctSwitch" style="margin-left:auto">Switch</button>
-      </div>
+      <div class="card" id="photoCard"></div>
       <div class="card">
         <div class="switchrow" style="cursor:default">
           <span><span class="st">PIN</span><span class="sd">Four digits, and it works for every tournament rather than just this one.</span></span>
@@ -1840,8 +1995,24 @@ function renderAccount(draft) {
       <div class="card" id="notifCard">${skeleton(3)}</div>
       ${HOME_STEPS}
     </div>`;
-  $('#acctSwitch').onclick = () => { forgetMe(draft.id); route(); };
   $('#acctPin').onclick = () => changePin(draft, who);
+  photoCard($('#photoCard'), {
+    name: who.name,
+    title: who.name,
+    avatar: draft.managers.find((m) => m.id === who.managerId)?.avatar || null,
+    note: 'Signed in on this device. Your photo shows on the draft board and the standings, in every tournament you play.',
+    extra: {
+      html: '<button class="btn sm" id="acctSwitch">Switch</button>',
+      wire: () => { $('#acctSwitch').onclick = () => { forgetMe(draft.id); route(); }; },
+    },
+    save: async (image) => {
+      const r = await api('POST', `/draft/${draft.id}/avatar`, image
+        ? { managerId: who.managerId, pin: who.pin, image }
+        : { managerId: who.managerId, pin: who.pin, remove: true });
+      forget('/draft/');
+      return r.avatar;
+    },
+  });
 
   function drawNotifs() {
     const card = $('#notifCard');
@@ -2028,12 +2199,14 @@ async function renderAdminHome() {
       <td class="num"><a class="btn sm primary" href="#/admin/${esc(d.id)}">Manage</a></td></tr>`).join('') || '<tr><td class="muted">No drafts yet.</td></tr>'}
     </tbody></table></div></div>
     <div class="admin-grid" style="margin-top:16px">
-      <section class="card" id="peopleCard"><div class="pad" style="padding-bottom:6px"><h2 style="margin:0">Managers and PINs</h2>
-        <p class="tiny muted" style="margin:4px 0 0">A PIN belongs to the person and works in every tournament. Managers can change their own from the Draft Room. Too many wrong tries locks them out until you unlock them here.</p></div>
+      <section class="card" id="peopleCard"><div class="pad" style="padding-bottom:6px">
+        <div class="row" style="justify-content:space-between;gap:10px"><h2 style="margin:0">Managers and PINs</h2><button class="btn sm primary" id="addPerson">Add someone</button></div>
+        <p class="tiny muted" style="margin:4px 0 0">Everyone who has ever played, kept from one tournament to the next. A PIN and a photo belong to the person and work in every tournament. Too many wrong tries locks them out until you unlock them here.</p></div>
         <div id="peopleBody" class="loading" style="padding:24px 0">Loading...</div></section>
       <section class="card pad stack" id="backupCard"><h2 style="margin:0">Backup</h2><div id="backupBody" class="muted small">Loading...</div></section>
     </div>`;
   $('#logout').onclick = () => { store.del('adminToken'); route(); };
+  $('#addPerson').onclick = () => addPersonBox();
   $$('[data-current]').forEach((b) => (b.onclick = () => guard(async () => { await api('POST', '/admin/current', { id: b.dataset.current }); renderAdminHome(); })));
   drawPeople().catch((e) => { $('#peopleBody').outerHTML = `<div class="pad notice bad">${esc(e.message)}</div>`; });
   drawBackup().catch((e) => { $('#backupBody').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
@@ -2052,11 +2225,16 @@ async function drawPeople() {
   const { people, maxTries } = await api('GET', '/admin/people');
   const status = (p) => (p.locked ? '<span class="pill bad">Locked</span>' : p.failed ? `<span class="pill">${p.failed} wrong ${p.failed === 1 ? 'try' : 'tries'}</span>` : '');
   const sub = (p) => [`${p.tournaments.length} ${p.tournaments.length === 1 ? 'tournament' : 'tournaments'}`, p.hasPin ? 'PIN set' : 'no PIN', p.setBy === 'manager' && p.updatedAt ? `changed own PIN ${ago(p.updatedAt)}` : ''].filter(Boolean).join(' · ');
+  const face = (p) => (p.avatar
+    ? `<span class="face md"><img src="${esc(avatarUrl(p.avatar))}" alt="" /></span>`
+    : `<span class="face md" style="background:var(--bg-2);color:var(--muted)">${esc(initials(p.name))}</span>`);
   $('#peopleBody').outerHTML = `<div id="peopleBody"><div class="people-list">
     ${people.map((p) => `<div class="person ${p.locked ? 'locked' : ''}">
+      ${face(p)}
       <div class="pinfo"><div class="row" style="gap:8px"><b>${esc(p.name)}</b>${status(p)}</div><div class="tiny muted">${esc(sub(p))}</div></div>
       <div class="pact">
         ${p.locked || p.failed ? `<button class="btn sm accent" data-unlock="${esc(p.name)}">Unlock</button>` : ''}
+        <button class="btn sm" data-photo="${esc(p.name)}">Photo</button>
         <button class="btn sm" data-setpin="${esc(p.name)}">${p.hasPin ? 'Reset PIN' : 'Set PIN'}</button>
         ${p.hasPin ? `<button class="btn sm danger" data-clearpin="${esc(p.name)}" title="Remove PIN">Clear</button>` : ''}
       </div></div>`).join('') || '<div class="person muted">No managers yet.</div>'}
@@ -2073,6 +2251,56 @@ async function drawPeople() {
     drawPeople();
   })));
   $$('[data-setpin]').forEach((b) => (b.onclick = () => adminSetPin(b.dataset.setpin)));
+  $$('[data-photo]').forEach((b) => (b.onclick = () => {
+    const p = people.find((x) => x.name === b.dataset.photo);
+    adminPhoto(p);
+  }));
+}
+
+// Setting someone else's photo for them, for the ones who will never do it themselves.
+function adminPhoto(p) {
+  const m = $('#modal');
+  m.innerHTML = `<h3>${esc(p.name)}'s photo</h3><div id="apBody"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="apDone">Done</button></div>`;
+  m.showModal();
+  photoCard($('#apBody'), {
+    name: p.name,
+    avatar: p.avatar,
+    note: 'Shown on the draft board and the standings, in every tournament they play.',
+    save: async (image) => {
+      const r = await api('POST', '/admin/people', image
+        ? { name: p.name, action: 'avatar', image }
+        : { name: p.name, action: 'avatarClear' });
+      forget('/draft/');
+      return r.avatar;
+    },
+  });
+  $('#apDone').onclick = () => { m.close(); drawPeople(); };
+  m.onclose = () => drawPeople();
+}
+
+function addPersonBox() {
+  const m = $('#modal');
+  m.innerHTML = `<h3>Add someone</h3>
+    <p class="tiny muted" style="margin:0 0 10px">They go on the list straight away. Tick them into a tournament from that tournament's page when they play.</p>
+    <form method="dialog" class="stack">
+      <label class="field">Name<input name="name" autocomplete="off" required /></label>
+      <div class="notice bad" id="apErr" hidden></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Add</button></div>
+    </form>`;
+  m.showModal();
+  const form = $('form', m);
+  form.onsubmit = async (e) => {
+    if (e.submitter?.value !== 'ok') return m.close();
+    e.preventDefault();
+    const name = form.name.value.trim();
+    if (!name) return;
+    try { await api('POST', '/admin/people', { name, action: 'add' }); }
+    catch (err) { $('#apErr').textContent = err.message; $('#apErr').hidden = false; return; }
+    m.close();
+    toast(`${name} added`);
+    drawPeople();
+  };
 }
 
 function adminSetPin(name) {
@@ -2211,6 +2439,25 @@ function restorePreview(data, fileName) {
   };
 }
 
+// The roster: everyone who has ever played, with a tick box for whether they are in this one.
+// `playing` is the set of person keys currently in the draft, and each row carries the manager
+// id when there is one so saving keeps their picks.
+function rosterRows(people, playing) {
+  if (!people.length) return '<p class="tiny muted" style="margin:0">Nobody on the list yet. Add someone below.</p>';
+  return `<div class="roster">${people.map((p) => {
+    const on = playing.has(p.key);
+    const face = p.avatar
+      ? `<span class="face sm"><img src="${esc(avatarUrl(p.avatar))}" alt="" /></span>`
+      : `<span class="face sm" style="background:var(--bg-2);color:var(--muted)">${esc(initials(p.name))}</span>`;
+    return `<label class="rrow ${on ? 'on' : ''}" data-key="${esc(p.key)}">
+      <input type="checkbox" ${on ? 'checked' : ''} data-play="${esc(p.key)}" />
+      ${face}
+      <span class="rname">${esc(p.name)}<span class="tiny muted">${p.hasPin ? 'PIN set' : 'no PIN'}${p.locked ? ' · locked out' : ''}</span></span>
+      <input class="rpin" name="rpin" placeholder="${p.hasPin ? 'PIN set' : 'PIN'}" inputmode="numeric" maxlength="4" value="" title="4 digits. Leave blank to keep their current PIN." />
+    </label>`;
+  }).join('')}</div>`;
+}
+
 function managerRows(list) {
   return list.map((m, i) => `<div class="mgr-row" data-i="${i}">
     <input name="mname" placeholder="Manager ${i + 1}" value="${esc(m.name || '')}" />
@@ -2242,9 +2489,10 @@ async function renderCreate() {
       <div class="grid-form"><label class="field">Side bet entry<input name="sbEntry" placeholder="$10" /></label><label class="field">Side bet payout<input name="sbPayout" placeholder="$80" /></label></div>
     </section>
     <section class="card pad stack"><h2>Managers</h2>
-      <p class="tiny muted">Each manager uses their PIN to make picks. 6 to 9 is typical.</p>
-      <div id="mgrs" class="stack"></div>
-      <button type="button" class="btn sm" id="addMgr">Add manager</button>
+      <p class="tiny muted">Tick whoever is playing this one. 6 to 9 is typical. A PIN belongs to the person, so leave it blank to keep theirs.</p>
+      <div id="mgrs">${skeleton(4)}</div>
+      <div class="row" style="gap:8px"><input id="newMgr" placeholder="Add someone new" autocomplete="off" style="flex:1;min-width:0" /><button type="button" class="btn sm" id="addMgr">Add</button></div>
+      <span class="tiny muted" id="mgrCount"></span>
     </section>
     <section class="card pad stack"><h2>Format</h2>
       <div class="grid-form">
@@ -2261,13 +2509,33 @@ async function renderCreate() {
       <button class="btn primary" style="justify-content:center">Create draft</button>
     </section>
   </form>`;
-  const drawM = () => {
-    $('#mgrs').innerHTML = managerRows(managers);
-    $$('[data-rm]').forEach((b) => (b.onclick = () => { syncM(); managers.splice(Number(b.dataset.rm), 1); drawM(); }));
+  // Everyone on the list, with last time's line-up ticked to start with.
+  let roster = [];
+  const playing = new Set(managers.map((m) => personSlug(m.name)).filter(Boolean));
+  const countRoster = () => { $('#mgrCount').textContent = `${$$('#mgrs [data-play]:checked').length} playing this one`; };
+  const drawM = async () => {
+    roster = (await api('GET', '/admin/people')).people;
+    $('#mgrs').innerHTML = rosterRows(roster, playing);
+    $$('#mgrs [data-play]').forEach((cb) => (cb.onchange = () => {
+      cb.closest('.rrow').classList.toggle('on', cb.checked);
+      if (cb.checked) playing.add(cb.dataset.play); else playing.delete(cb.dataset.play);
+      countRoster();
+    }));
+    countRoster();
   };
-  const syncM = () => { managers = $$('.mgr-row').map((r) => ({ name: $('[name=mname]', r).value, pin: $('[name=mpin]', r).value })); };
-  drawM();
-  $('#addMgr').onclick = () => { syncM(); managers.push({ name: '' }); drawM(); };
+  const syncM = () => {
+    managers = $$('#mgrs .rrow').filter((r) => $('[data-play]', r).checked)
+      .map((r) => ({ name: roster.find((x) => x.key === r.dataset.key).name, pin: $('.rpin', r).value.trim() }));
+  };
+  drawM().catch((e) => { $('#mgrs').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
+  $('#addMgr').onclick = () => guard(async () => {
+    const name = $('#newMgr').value.trim();
+    if (!name) return;
+    await api('POST', '/admin/people', { name, action: 'add' });
+    playing.add(personSlug(name));
+    $('#newMgr').value = '';
+    await drawM();
+  });
   $('#testLink').onclick = () => guard(async () => {
     $('#testOut').textContent = 'Checking...';
     const r = await api('GET', `/admin/espn-test?event=${encodeURIComponent($('[name=eventInput]').value)}`).catch((e) => ({ error: e.message }));
@@ -2346,9 +2614,10 @@ async function renderManage(id) {
       </section>
 
       <section class="card pad stack"><h2>2. Managers and PINs</h2>
-        <p class="tiny muted">Leave PIN blank to keep the current one. A PIN typed here changes it for that person in every tournament. Unlock or clear PINs from the Admin home page.${locked ? ' Managers cannot be added or removed after picks are made.' : ''}</p>
-        <div id="mgrs" class="stack">${managerRows(d.managers)}</div>
-        <div class="row">${locked ? '' : '<button class="btn sm" id="addMgr">Add manager</button>'}<button class="btn sm primary" id="saveMgrs">Save managers</button></div>
+        <p class="tiny muted">Everyone who has ever played is on this list. Tick the ones playing this week. Leave a PIN blank to keep the current one. A PIN typed here changes it for that person in every tournament.${locked ? ' Taking someone out now would throw their picks away, so it asks first.' : ''}</p>
+        <div id="mgrs">${skeleton(4)}</div>
+        <div class="row" style="gap:8px"><input id="newMgr" placeholder="Add someone new" autocomplete="off" style="flex:1;min-width:0" /><button class="btn sm" id="addMgr">Add</button></div>
+        <div class="row"><button class="btn sm primary" id="saveMgrs">Save managers</button><span class="tiny muted" id="mgrCount"></span></div>
       </section>
 
       <section class="card pad stack"><h2>3. Draft order</h2>
@@ -2487,14 +2756,58 @@ async function renderManage(id) {
     };
     drawOrder();
     on('#saveOrder', () => act('order', { order: pending }, 'Order saved'));
-    const collect = () => $$('.mgr-row').map((r, i) => ({ id: d.managers[i]?.id, name: $('[name=mname]', r).value, pin: $('[name=mpin]', r).value }));
-    on('#addMgr', () => {
-      const n = $$('.mgr-row').length;
-      $('#mgrs').insertAdjacentHTML('beforeend', managerRows([{ name: '' }]).replace('data-i="0"', `data-i="${n}"`).replace('Manager 1', `Manager ${n + 1}`).replace(/data-rm="0"[^>]*>&times;/, 'disabled>&times;'));
-      $$('.mgr-row input[name=mname]').pop().focus();
+    // The roster, drawn from the people list rather than from this draft, so everyone who has
+    // ever played is there to tick in or out.
+    let roster = [];
+    const drawRoster = async () => {
+      if (!$('#mgrs')) return;
+      roster = (await api('GET', '/admin/people')).people;
+      const playing = new Set(d.managers.map((m) => personSlug(m.name)));
+      $('#mgrs').innerHTML = rosterRows(roster, playing);
+      $$('#mgrs [data-play]').forEach((cb) => (cb.onchange = () => {
+        cb.closest('.rrow').classList.toggle('on', cb.checked);
+        countRoster();
+      }));
+      countRoster();
+    };
+    const countRoster = () => {
+      const n = $$('#mgrs [data-play]:checked').length;
+      if ($('#mgrCount')) $('#mgrCount').textContent = `${n} playing this week`;
+    };
+    const collect = () => $$('#mgrs .rrow').filter((r) => $('[data-play]', r).checked).map((r) => {
+      const key = r.dataset.key;
+      const p = roster.find((x) => x.key === key);
+      const existing = d.managers.find((m) => personSlug(m.name) === key);
+      return { id: existing?.id, name: p.name, pin: $('.rpin', r).value.trim() };
     });
-    $$('[data-rm]').forEach((b) => (b.onclick = () => { const cur = collect(); cur.splice(Number(b.dataset.rm), 1); act('managers', { managers: cur }, 'Manager removed'); }));
-    on('#saveMgrs', () => act('managers', { managers: collect() }, 'Managers saved'));
+    const saveMgrs = (force = false) => guard(async () => {
+      try {
+        d = await api('POST', `/admin/draft/${id}/managers`, { managers: collect(), force });
+      } catch (e) {
+        // The server refuses to throw picks away until it has been told to.
+        if (/already have picks/.test(e.message)) {
+          const gone = d.managers.filter((m) => !collect().some((x) => x.id === m.id));
+          const lost = d.picks.filter((pk) => gone.some((m) => m.id === pk.managerId)).length;
+          const ok = await confirmBox('Remove them from this draft?',
+            `${gone.map((m) => esc(m.name)).join(', ')} already ${gone.length === 1 ? 'has' : 'have'} picks. Removing ${gone.length === 1 ? 'them' : 'them'} throws <b>${lost} pick${lost === 1 ? '' : 's'}</b> away and changes the order for everyone else.`,
+            'Remove anyway');
+          if (!ok) return;
+          d = await api('POST', `/admin/draft/${id}/managers`, { managers: collect(), force: true });
+        } else throw e;
+      }
+      toast('Managers saved');
+      draw();
+    });
+    drawRoster().catch((e) => { if ($('#mgrs')) $('#mgrs').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
+    on('#addMgr', () => guard(async () => {
+      const name = $('#newMgr').value.trim();
+      if (!name) return;
+      await api('POST', '/admin/people', { name, action: 'add' });
+      $('#newMgr').value = '';
+      toast(`${name} added to the list`);
+      await drawRoster();
+    }));
+    on('#saveMgrs', () => saveMgrs());
     on('#saveLink', () => act('settings', { eventInput: $('#eventInput').value }, 'Link saved'));
     on('#loadEspn', () => guard(async () => {
       await api('POST', `/admin/draft/${id}/settings`, { eventInput: $('#eventInput').value });
