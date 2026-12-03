@@ -439,6 +439,10 @@ tr.owned td:first-child { box-shadow: inset 4px 0 0 var(--c); }
 .people-list { border-top: 1px solid var(--line); margin-top: 10px; }
 .person { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
 /* The roster: tick who is playing this one. */
+.hist-list { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.hist-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.hist-row:last-child { border-bottom: none; }
+.hist-row.on { opacity: .6; }
 .roster { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 .rrow { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .rrow:last-child { border-bottom: none; }

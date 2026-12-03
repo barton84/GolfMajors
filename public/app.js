@@ -119,6 +119,19 @@ function mgrColor(draft, managerId) {
   const m = draft.managers[i];
   return m.color ? [m.color, m.colorText || '#fff'] : PALETTE[i % PALETTE.length];
 }
+// Tournaments are written several ways across five years of spreadsheets. One id each.
+const MAJOR_ALIAS = {
+  'the masters': 'the-masters', masters: 'the-masters',
+  'pga championship': 'pga-championship', pga: 'pga-championship',
+  'u.s. open': 'u-s-open', 'us open': 'u-s-open', 'the u.s. open': 'u-s-open',
+  'the open': 'the-open', 'the open championship': 'the-open', 'open championship': 'the-open',
+  'the players': 'the-players', players: 'the-players', 'the players championship': 'the-players',
+};
+const historyId = (year, tournament) => {
+  const k = String(tournament).trim().toLowerCase();
+  return `hist-${year}-${MAJOR_ALIAS[k] || k.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+};
+
 const mgrDot = (draft, id) => `<i class="mdot" style="background:${mgrColor(draft, id)[0]}"></i>`;
 
 // One manager's face, or their initials in their colour when they have not put a photo up.
@@ -185,9 +198,12 @@ document.addEventListener('visibilitychange', () => {
 
 async function loadIndex() {
   index = await api('GET', '/drafts').catch(() => ({ currentId: null, drafts: [] }));
+  // Tournaments imported from the old spreadsheets stay out of the picker, or it would be
+  // twenty entries long. They are still opened from Past Winners.
+  const pick = index.drafts.filter((d) => !d.historical);
   const p = $('#draftPicker');
-  p.innerHTML = index.drafts.length
-    ? index.drafts.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.status === 'final' ? '' : ` (${statusLabel[d.status]})`}</option>`).join('')
+  p.innerHTML = pick.length
+    ? pick.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.status === 'final' ? '' : ` (${statusLabel[d.status]})`}</option>`).join('')
     : '<option value="">No tournaments yet</option>';
 }
 $('#draftPicker').onchange = (e) => { if (e.target.value) location.hash = `#/d/${e.target.value}`; };
@@ -246,7 +262,19 @@ function setTabs(draft, active) {
   links.push(['history', '#/history', 'Past Winners']);
   links.push(['admin', '#/admin', 'Admin']);
   t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === active ? 'active' : ''}">${label}</a>`).join('');
-  if (draft) $('#draftPicker').value = draft.id;
+  if (draft) {
+    const p = $('#draftPicker');
+    // An old tournament is kept out of the picker, but if you are looking at one it should say
+    // so rather than sitting blank.
+    if (!p.querySelector(`option[value="${CSS.escape(draft.id)}"]`)) {
+      const entry = index.drafts.find((d) => d.id === draft.id);
+      const o = document.createElement('option');
+      o.value = draft.id;
+      o.textContent = entry?.name || draft.name || draft.id;
+      p.prepend(o);
+    }
+    p.value = draft.id;
+  }
   drawBottomNav(draft, active);
 }
 
@@ -402,7 +430,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.03.3';
+const APP_VERSION = '2026.12.03.4';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -1920,13 +1948,22 @@ async function renderHistory() {
   winners.forEach((w) => String(w.winner || '').split('/').filter(Boolean).forEach((n) => (counts[n.replace('*', '')] = (counts[n.replace('*', '')] || 0) + 1)));
   const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]);
   const rows = [...winners].reverse();
-  const archived = index.drafts.filter((d) => d.status === 'final');
+  const archived = index.drafts.filter((d) => d.status === 'final')
+    .sort((a, b) => (b.year || 0) - (a.year || 0) || String(b.name).localeCompare(String(a.name)));
+  // An old tournament read in from the spreadsheets has no draftId on its winners row, but it
+  // does have a predictable id, so the row can still link through to it.
+  const byId = new Set(index.drafts.map((d) => d.id));
+  const histLink = (w) => {
+    if (w.draftId && byId.has(w.draftId)) return w.draftId;
+    const id = historyId(w.year, w.tournament);
+    return byId.has(id) ? id : null;
+  };
   app.innerHTML = `<div class="hero"><div><h1>Past Winners</h1><div class="meta"><span class="pill">${winners.length} tournaments</span></div></div>${isAdmin() ? '<a class="btn sm" href="#/admin/winners">Edit</a>' : ''}</div>
     <div class="wins" style="margin-bottom:18px">${ranked.map(([n, c]) => `<div class="card w"><b>${c}</b>${esc(n)}</div>`).join('')}</div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Year</th><th>Tournament</th><th>Winner</th><th class="c">Draft pos</th><th>Runner-up</th><th class="c">Draft pos</th><th>Side bet</th></tr></thead><tbody>
-    ${rows.map((w) => `<tr><td>${esc(w.year)}</td><td>${w.draftId ? `<a href="#/d/${esc(w.draftId)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`).join('')}
+    ${rows.map((w) => { const link = histLink(w); return `<tr><td>${esc(w.year)}</td><td>${link ? `<a href="#/d/${esc(link)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`; }).join('')}
     </tbody></table></div></div>
-    ${archived.length ? `<h2 style="margin-top:24px">Tournaments in the app</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a></td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+    ${archived.length ? `<h2 style="margin-top:24px">Every tournament</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a></td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }
 
 // ---------- notifications and the account page ----------
@@ -2260,22 +2297,77 @@ async function renderAdminHome() {
   await loadIndex();
   app.innerHTML = `<div class="hero"><div><h1>Admin</h1></div><div class="row"><a class="btn" href="#/admin/usage">Usage</a><a class="btn" href="#/admin/winners">Edit past winners</a><a class="btn primary" href="#/admin/new">Create a new draft</a><button class="btn sm" id="logout">Log out</button></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Tournament</th><th>Status</th><th></th><th></th></tr></thead><tbody>
-    ${index.drafts.map((d) => `<tr><td><b>${esc(d.name)}</b>${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
+    ${index.drafts.filter((d) => !d.historical).map((d) => `<tr><td><b>${esc(d.name)}</b>${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
       <td class="num">${d.id === index.currentId ? '' : `<button class="btn sm" data-current="${esc(d.id)}">Show on home page</button>`}</td>
       <td class="num"><a class="btn sm primary" href="#/admin/${esc(d.id)}">Manage</a></td></tr>`).join('') || '<tr><td class="muted">No drafts yet.</td></tr>'}
     </tbody></table></div></div>
+    ${index.drafts.some((d) => d.historical) ? `<details class="card disclose" style="margin-top:12px"><summary><span class="d-title">Imported history</span><span class="d-sum">${index.drafts.filter((d) => d.historical).length} tournaments</span>
+      <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></summary>
+      <p class="d-note">Brought in from the old spreadsheets. They are kept out of the picker and off the home page.</p>
+      <div class="table-wrap"><table><tbody>${index.drafts.filter((d) => d.historical)
+        .sort((a, b) => (b.year || 0) - (a.year || 0) || String(a.name).localeCompare(String(b.name)))
+        .map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a></td><td class="num"><a class="btn sm" href="#/admin/${esc(d.id)}">Manage</a></td></tr>`).join('')}
+      </tbody></table></div></details>` : ''}
     <div class="admin-grid" style="margin-top:16px">
       <section class="card" id="peopleCard"><div class="pad" style="padding-bottom:6px">
         <div class="row" style="justify-content:space-between;gap:10px"><h2 style="margin:0">Managers and PINs</h2><button class="btn sm primary" id="addPerson">Add someone</button></div>
         <p class="tiny muted" style="margin:4px 0 0">Everyone who has ever played, kept from one tournament to the next. A PIN and a photo belong to the person and work in every tournament. Too many wrong tries locks them out until you unlock them here.</p></div>
         <div id="peopleBody" class="loading" style="padding:24px 0">Loading...</div></section>
       <section class="card pad stack" id="backupCard"><h2 style="margin:0">Backup</h2><div id="backupBody" class="muted small">Loading...</div></section>
+      <section class="card pad stack" id="histCard"><h2 style="margin:0">Tournament history</h2>
+        <p class="tiny muted" style="margin:0">The tournaments from the old spreadsheets, 2022 onwards. Importing one builds a full record: the draft board, every pick, every golfer's rounds and the final standings. They open from Past Winners and stay out of the picker at the top.</p>
+        <div id="histBody" class="small muted">Checking...</div></section>
     </div>`;
   $('#logout').onclick = () => { store.del('adminToken'); route(); };
   $('#addPerson').onclick = () => addPersonBox();
   $$('[data-current]').forEach((b) => (b.onclick = () => guard(async () => { await api('POST', '/admin/current', { id: b.dataset.current }); renderAdminHome(); })));
   drawPeople().catch((e) => { $('#peopleBody').outerHTML = `<div class="pad notice bad">${esc(e.message)}</div>`; });
   drawBackup().catch((e) => { $('#backupBody').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
+  drawHistory().catch((e) => { $('#histBody').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });
+}
+
+// The old spreadsheets, already read and checked, waiting to be brought in.
+async function drawHistory() {
+  const box = $('#histBody');
+  if (!box) return;
+  let hist;
+  try {
+    const res = await fetch('/history.json');
+    if (!res.ok) throw new Error(`history.json is missing (${res.status})`);
+    hist = await res.json();
+  } catch (e) {
+    box.innerHTML = `<div class="notice">No history file deployed, so there is nothing to import.</div>`;
+    return;
+  }
+  const here = new Set(index.drafts.filter((d) => d.historical).map((d) => d.id));
+  const rows = hist.map((h) => ({ h, id: historyId(h.year, h.tournament), done: here.has(historyId(h.year, h.tournament)) }));
+  const left = rows.filter((r) => !r.done);
+  box.innerHTML = `<div class="stack">
+    <div>${rows.length - left.length} of ${rows.length} imported.</div>
+    <div class="hist-list">${rows.map((r) => `<div class="hist-row ${r.done ? 'on' : ''}">
+      <span>${esc(r.h.year)} ${esc(r.h.tournament.replace(/\.xlsx$/, ''))}</span>
+      <span class="tiny muted">${r.h.managers.length} managers &middot; ${r.h.picks.length} picks</span>
+      <span class="tiny">${r.done ? '<span class="pill good">in</span>' : ''}</span></div>`).join('')}</div>
+    <div class="row" style="gap:8px">
+      <button class="btn primary" id="histGo" ${left.length ? '' : 'disabled'}>${left.length ? `Import ${left.length}` : 'All imported'}</button>
+      ${rows.length - left.length ? '<button class="btn sm" id="histAgain">Re-import all</button>' : ''}
+      <span class="tiny muted" id="histProg"></span>
+    </div></div>`;
+
+  const run = (list, replace) => guard(async () => {
+    const btns = $$('#histBody button');
+    btns.forEach((b) => (b.disabled = true));
+    let n = 0;
+    for (const r of list) {
+      $('#histProg').textContent = `${++n} of ${list.length}: ${r.h.year} ${r.h.tournament.replace(/\.xlsx$/, '')}`;
+      await api('POST', '/admin/import-history', { tournament: r.h, replace });
+    }
+    toast(`${list.length} tournament${list.length === 1 ? '' : 's'} imported`);
+    await loadIndex();
+    drawHistory();
+  });
+  if ($('#histGo')) $('#histGo').onclick = () => run(left, false);
+  if ($('#histAgain')) $('#histAgain').onclick = () => run(rows, true);
 }
 
 const ago = (iso) => {
