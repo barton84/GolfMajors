@@ -236,6 +236,28 @@ table.sc tr.par td { color: var(--muted); }
 .sc-cell.eagle { background: #f2c94c; color: #3a2c00; }
 .sc-cell.bogey { background: #e39b9b; color: #4a0f0f; }
 .sc-cell.dbl { background: #8fb1dc; color: #0f2747; }
+/* The golfer dialog: a switch between this week's card and their recent form. */
+.g-seg { margin: 12px 0 4px; }
+.g-seg .btn { flex: 1; border-radius: 0; border: 0; background: var(--bg-2); color: var(--muted); font-weight: 600; justify-content: center; }
+.g-seg .btn.on { background: var(--brand); color: var(--brand-ink); }
+.g-body { margin-top: 10px; }
+.fstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px 14px; margin-bottom: 12px; }
+.fstat { display: flex; flex-direction: column; gap: 1px; }
+.fstat span { font-size: 11.5px; color: var(--muted); }
+.fstat b { font-size: 16px; font-weight: 680; }
+.fstat i { font-style: normal; font-size: 11px; color: var(--muted); }
+.fsplits { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+.fsplit { font-size: 12px; color: var(--muted); }
+.fsplit b { color: var(--ink); margin-right: 6px; }
+table.form-table { width: 100%; border-collapse: collapse; }
+table.form-table th { text-align: left; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+table.form-table td { padding: 8px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+table.form-table tr:last-child td { border-bottom: none; }
+.f-ev { display: flex; flex-direction: column; gap: 1px; }
+.f-ev i { font-style: normal; font-size: 11px; color: var(--muted); }
+/* A golfer's name opens the dialog; it should look like it does something. */
+.ds-name .nm.tap { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; text-decoration-color: var(--line); cursor: pointer; }
+
 .sc-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; color: var(--muted); }
 .sc-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .sc-legend i { min-width: 12px; height: 12px; border-radius: 3px; }

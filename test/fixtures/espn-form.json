@@ -1,0 +1,52 @@
+{
+  "profile": {
+    "athlete": {
+      "id": "3702",
+      "displayName": "Rickie Fowler",
+      "fullName": "Rickie Fowler",
+      "age": 37,
+      "turnedPro": 2009,
+      "hand": { "displayValue": "Right" },
+      "college": { "name": "Oklahoma State" },
+      "displayBirthPlace": "Anaheim, CA",
+      "birthPlace": { "city": "Anaheim", "state": "California", "country": "USA" },
+      "headshot": { "href": "https://a.espncdn.com/i/headshots/golf/players/full/3702.png" },
+      "statsSummary": {
+        "displayName": "2026 season stats",
+        "statistics": [
+          { "name": "scoringAverage", "displayName": "Scoring Average", "displayValue": "69.7", "rankDisplayValue": "64th" },
+          { "name": "amount", "displayName": "Official Money Won", "displayValue": "$4,991,736", "rankDisplayValue": "34th" },
+          { "name": "cupPoints", "displayName": "FedExCup Points", "displayValue": "1281", "rankDisplayValue": "33rd" }
+        ]
+      }
+    }
+  },
+  "overview": {
+    "statistics": {
+      "splits": [
+        { "displayName": "Majors", "stats": [{ "name": "events", "displayValue": "3" }, { "name": "cutsMade", "displayValue": "2" }, { "name": "amount", "displayValue": "$193,793" }] },
+        { "displayName": "PGA Tour", "stats": [{ "name": "events", "displayValue": "21" }, { "name": "cutsMade", "displayValue": "17" }, { "name": "topTenFinishes", "displayValue": "5" }, { "name": "amount", "displayValue": "$4,976,736" }] }
+      ]
+    },
+    "recentTournaments": [
+      {
+        "eventsStats": [
+          { "id": "401811963", "name": "BMW Championship", "shortName": "BMW Championship", "date": "2026-08-20T04:00:00.000+00:00", "endDate": "2026-08-23T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "-1" }, "status": { "type": { "completed": true }, "position": { "displayName": "T37" } }, "stats": [{ "name": "score", "displayValue": "279" }, { "name": "amount", "displayValue": "$106,000" }, { "name": "cupPoints", "displayValue": "24" }] }] }] },
+          { "id": "401811962", "name": "FedEx St. Jude Championship", "shortName": "FedEx St. Jude", "date": "2026-08-13T04:00:00.000+00:00", "endDate": "2026-08-16T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "-1" }, "status": { "type": { "completed": true }, "position": { "displayName": "T34" } }, "stats": [{ "name": "score", "displayValue": "279" }, { "name": "amount", "displayValue": "$103,200" }, { "name": "cupPoints", "displayValue": "26" }] }] }] },
+          { "id": "401811955", "name": "Rocket Classic", "shortName": "Rocket Classic", "date": "2026-07-30T04:00:00.000+00:00", "endDate": "2026-08-02T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "-12" }, "status": { "type": { "completed": true }, "position": { "displayName": "T8" } }, "stats": [{ "name": "score", "displayValue": "268" }, { "name": "amount", "displayValue": "$341,250" }, { "name": "cupPoints", "displayValue": "97" }] }] }] },
+          { "id": "401811944", "name": "The Open Championship", "shortName": "The Open", "date": "2026-07-16T04:00:00.000+00:00", "endDate": "2026-07-19T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "E" }, "status": { "type": { "completed": true }, "position": { "displayName": "T22" } }, "stats": [{ "name": "score", "displayValue": "284" }, { "name": "amount", "displayValue": "$134,000" }] }] }] },
+          { "id": "401811930", "name": "U.S. Open", "shortName": "U.S. Open", "date": "2026-06-11T04:00:00.000+00:00", "endDate": "2026-06-14T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "+6" }, "status": { "type": { "completed": true }, "position": { "displayName": "MC" } }, "stats": [{ "name": "score", "displayValue": "146" }] }] }] },
+          { "id": "401811921", "name": "the Memorial Tournament", "shortName": "the Memorial", "date": "2026-05-28T04:00:00.000+00:00", "endDate": "2026-05-31T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "-3" }, "status": { "type": { "completed": true }, "position": { "displayName": "T14" } }, "stats": [{ "name": "score", "displayValue": "285" }, { "name": "amount", "displayValue": "$218,500" }] }] }] },
+          { "id": "401811999", "name": "Baycurrent Classic", "shortName": "Baycurrent", "date": "2026-10-08T04:00:00.000+00:00", "endDate": "2026-10-11T04:00:00.000+00:00",
+            "competitions": [{ "competitors": [{ "score": { "displayValue": "+2" }, "status": { "type": { "name": "STATUS_SCHEDULED", "completed": false }, "position": { "displayName": "T62" } }, "stats": [] }] }] }
+        ]
+      }
+    ]
+  }
+}

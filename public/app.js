@@ -99,6 +99,8 @@ function confirmBox(title, text, okLabel = 'Confirm') {
 }
 
 const fmtPar = (n) => (n === null || n === undefined || Number.isNaN(n) ? '-' : n === 0 ? 'E' : n > 0 ? `+${n}` : `${n}`);
+// The other way round: ESPN hands back "E", "-4" or "+2" as text.
+const toPar = (v) => { const t = String(v ?? '').trim(); if (!t) return null; if (/^e$/i.test(t)) return 0; const n = Number(t.replace('+', '')); return Number.isNaN(n) ? null : n; };
 const parCls = (n) => (typeof n === 'number' && n < 0 ? 'under' : '');
 function fmtTee(iso) {
   if (!iso) return '';
@@ -400,7 +402,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.03.2';
+const APP_VERSION = '2026.12.03.3';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -885,9 +887,17 @@ function renderDraftRoom(draft) {
       if (state.showSalaries !== false && g.salary) bits.push(`<span class="sal">${fmtSalary(g.salary)}</span>`);
       return bits.length ? `<span class="ds-meta">${bits.join('')}</span>` : '';
     };
+    // Tapping the name opens the golfer: their form before the tournament starts, their card
+    // once it has. Only for golfers ESPN knows about, so nothing looks tappable when it is not.
+    const nameCell = (g, fallbackName) => {
+      const nm = esc(fallbackName || g.name);
+      return g.espnId
+        ? `<span class="nm tap" role="button" tabindex="0" data-golfer="${esc(g.key)}" data-gname="${nm}">${nm}</span>`
+        : `<span class="nm">${nm}</span>`;
+    };
     const row = (g, n, extra = '', keepStar = false) => `<div class="player ds-row ${taken.has(g.key) ? 'gone' : ''}">
       <span class="ds-n">${n ?? ''}</span>
-      <span class="ds-name"><span class="nm">${esc(g.name)}</span>${meta(g)}</span>
+      <span class="ds-name">${nameCell(g)}${meta(g)}</span>
       ${extra}${star(g, keepStar)}${action(g)}</div>`;
     const empty = (text) => `<div class="pad muted small">${text}</div>`;
 
@@ -917,7 +927,7 @@ function renderDraftRoom(draft) {
             const g = state.field.find((f) => f.key === p.key) || p;
             return `<div class="player ds-row">
               <span class="ds-n">${p.round > starters ? 'SUB' : p.round}</span>
-              <span class="ds-name"><span class="nm">${esc(p.name)}</span>${meta(g)}</span>
+              <span class="ds-name">${nameCell(g.key ? g : { key: p.key, espnId: p.espnId }, p.name)}${meta(g)}</span>
               <span class="tiny muted">pick ${p.n}</span></div>`;
           }).join('')
         : empty(`Nothing drafted yet. Your picks show up here as they happen.`);
@@ -932,6 +942,11 @@ function renderDraftRoom(draft) {
         ? rows.map((g, i) => row(g, i + 1)).join('')
         : empty(state.field.length ? 'No golfers match.' : 'The field has not been loaded yet.');
     }
+    $$('#plist [data-golfer]').forEach((b) => {
+      const open = () => showGolfer(state, b.dataset.golfer, b.dataset.gname, null);
+      b.onclick = open;
+      b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+    });
     $$('#plist [data-pick]').forEach((b) => (b.onclick = () => pick(b.dataset.pick)));
     $$('#plist [data-star]').forEach((b) => (b.onclick = () => toggleWatch(b.dataset.star)));
     $$('#plist [data-up]').forEach((b) => (b.onclick = () => moveWatch(b.dataset.up, -1)));
@@ -1302,56 +1317,107 @@ function renderLeaderboard(draft) {
   if (draft.status !== 'final') every(() => draw().catch(() => {}), 60_000);
 }
 
-async function showScorecard(draft, key, name, g) {
+// One dialog for a golfer, with two sides to it. Scorecard is hole by hole for this week and
+// only exists once they have teed off, so before a tournament the dialog is Form on its own and
+// there is no empty tab to tap. Form is their last dozen tournaments, which is the thing worth
+// reading while you are deciding who to draft.
+async function showGolfer(draft, key, name, g) {
   const m = $('#modal');
   m.classList.add('wide');
   m.onclose = () => m.classList.remove('wide');
   m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
-  const head = `<div class="sc-head"><div><h3 style="margin:0">${esc(name)}</h3>
-    <div class="tiny muted">${g ? [g.pos && `Pos ${esc(g.pos)}`, g.status !== 'active' ? esc(g.status.toUpperCase()) : `${esc(fmtPar(g.teamToPar))} total`, g.thru && g.status === 'active' ? `Thru ${esc(g.thru)}` : ''].filter(Boolean).join(' · ') : ''}</div>${g?.subFor ? `<div class="tiny" style="margin-top:4px"><span class="badge">SUB</span> Subbed in for ${esc(g.subFor)}</div>` : ''}</div>
+  let tab = 'card';
+  let card = null;
+  let form = null;
+
+  const head = () => `<div class="sc-head"><div><h3 style="margin:0">${esc(name)}</h3>
+    <div class="tiny muted">${g ? [g.pos && `Pos ${esc(g.pos)}`, g.status !== 'active' ? esc(g.status.toUpperCase()) : `${esc(fmtPar(g.teamToPar))} total`, g.thru && g.status === 'active' ? `Thru ${esc(g.thru)}` : ''].filter(Boolean).join(' &middot; ') : ''}</div>${g?.subFor ? `<div class="tiny" style="margin-top:4px"><span class="badge">SUB</span> Subbed in for ${esc(g.subFor)}</div>` : ''}</div>
     <button class="btn sm" value="close" id="scClose">Close</button></div>`;
-  m.innerHTML = `${head}${skeleton(4)}`;
+  const shut = () => { const b = $('#scClose'); if (b) b.onclick = () => m.close(); };
+
+  m.innerHTML = `${head()}${skeleton(4)}`;
   if (!m.open) m.showModal();
-  $('#scClose').onclick = () => m.close();
-  let data;
-  try { data = await api('GET', `/draft/${draft.id}/scorecard?key=${encodeURIComponent(key)}`); }
-  catch (e) { data = { available: false, reason: e.message }; }
+  shut();
+
+  const [c, f] = await Promise.all([
+    api('GET', `/draft/${draft.id}/scorecard?key=${encodeURIComponent(key)}`).catch((e) => ({ available: false, reason: e.message })),
+    api('GET', `/draft/${draft.id}/form?key=${encodeURIComponent(key)}`).catch((e) => ({ available: false, reason: e.message })),
+  ]);
   if (!m.open) return;
-  if (!data.available) {
-    m.innerHTML = `${head}<p class="muted" style="margin:18px 0 6px">${esc(data.reason || 'No scorecard available.')}</p>`;
-    $('#scClose').onclick = () => m.close();
-    return;
-  }
-  const rounds = data.rounds;
-  const played = rounds.map((r) => (r ? r.filter(Boolean) : []));
-  let sel = [3, 2, 1, 0].find((i) => played[i].length) ?? 0;
-  const cls = (rel) => (rel === null || rel === undefined ? '' : rel <= -2 ? 'eagle' : rel === -1 ? 'birdie' : rel === 1 ? 'bogey' : rel >= 2 ? 'dbl' : '');
-  const half = (card, from, label) => {
-    const idx = Array.from({ length: 9 }, (_, i) => from + i);
-    const pars = idx.map((i) => data.pars?.[i]);
-    const parSum = pars.every((x) => x) ? pars.reduce((a, b) => a + b, 0) : '';
-    const scores = idx.map((i) => card?.[i]);
-    const sum = scores.some(Boolean) ? scores.reduce((a, h) => a + (h ? h[0] : 0), 0) : '';
-    return `<table class="sc"><thead><tr><th>Hole</th>${idx.map((i) => `<th>${i + 1}</th>`).join('')}<th>${label}</th></tr></thead><tbody>
-      <tr class="par"><td>Par</td>${pars.map((x) => `<td>${x ?? ''}</td>`).join('')}<td>${parSum}</td></tr>
-      <tr><td>Score</td>${scores.map((h) => `<td>${h ? `<span class="sc-cell ${cls(h[1])}">${h[0]}</span>` : ''}</td>`).join('')}<td><b>${sum}</b></td></tr></tbody></table>`;
-  };
-  const draw = () => {
-    const card = rounds[sel];
+  card = c;
+  form = f;
+  // Open on the scorecard when there is one to look at, otherwise on form. Same rule everywhere,
+  // so it does not matter which page you tapped the name on.
+  tab = card.available ? 'card' : 'form';
+
+  // ---------- scorecard ----------
+  const cardTab = () => {
+    if (!card.available) return `<p class="muted" style="margin:18px 0 6px">${esc(card.reason || 'No scorecard available.')}</p>`;
+    const rounds = card.rounds;
+    const played = rounds.map((r) => (r ? r.filter(Boolean) : []));
+    if (cardSel === null) cardSel = [3, 2, 1, 0].find((i) => played[i].length) ?? 0;
+    const sel = cardSel;
+    const cls = (rel) => (rel === null || rel === undefined ? '' : rel <= -2 ? 'eagle' : rel === -1 ? 'birdie' : rel === 1 ? 'bogey' : rel >= 2 ? 'dbl' : '');
+    const half = (c2, from, label) => {
+      const idx = Array.from({ length: 9 }, (_, i) => from + i);
+      const pars = idx.map((i) => card.pars?.[i]);
+      const parSum = pars.every((x) => x) ? pars.reduce((a, b) => a + b, 0) : '';
+      const scores = idx.map((i) => c2?.[i]);
+      const sum = scores.some(Boolean) ? scores.reduce((a, h) => a + (h ? h[0] : 0), 0) : '';
+      return `<table class="sc"><thead><tr><th>Hole</th>${idx.map((i) => `<th>${i + 1}</th>`).join('')}<th>${label}</th></tr></thead><tbody>
+        <tr class="par"><td>Par</td>${pars.map((x) => `<td>${x ?? ''}</td>`).join('')}<td>${parSum}</td></tr>
+        <tr><td>Score</td>${scores.map((h) => `<td>${h ? `<span class="sc-cell ${cls(h[1])}">${h[0]}</span>` : ''}</td>`).join('')}<td><b>${sum}</b></td></tr></tbody></table>`;
+    };
     const strokes = played[sel].reduce((a, h) => a + h[0], 0);
     const rel = played[sel].every((h) => h[1] !== null) ? played[sel].reduce((a, h) => a + h[1], 0) : null;
-    const tabs = [0, 1, 2, 3].map((i) => `<button type="button" class="sc-tab ${i === sel ? 'on' : ''}" data-r="${i}" ${played[i].length ? '' : 'disabled'}><span class="long">Round&nbsp;</span><span class="short">R</span>${i + 1}</button>`).join('');
+    const rtabs = [0, 1, 2, 3].map((i) => `<button type="button" class="sc-tab ${i === sel ? 'on' : ''}" data-r="${i}" ${played[i].length ? '' : 'disabled'}><span class="long">Round&nbsp;</span><span class="short">R</span>${i + 1}</button>`).join('');
     const penalty = g && g.status !== 'active' && g.penaltyRounds?.[sel] ? `<p class="small pen" style="margin:6px 0 0">Counts as ${g.scoredRounds[sel]} for your team (missed round).</p>` : '';
-    m.innerHTML = `${head}<div class="sc-tabs">${tabs}</div>
-      ${card && played[sel].length ? `<div class="sc-sum small">${played[sel].length < 18 ? `Thru ${played[sel].length}:` : 'Final:'} ${rel !== null ? `<b>(${esc(fmtPar(rel))})</b> ` : ''}${strokes} total shots</div>
-      <div class="sc-wrap">${half(card, 0, 'Out')}${half(card, 9, 'In')}</div>` : `<p class="muted">No holes played in round ${sel + 1}.</p>`}
+    return `<div class="sc-tabs">${rtabs}</div>
+      ${rounds[sel] && played[sel].length ? `<div class="sc-sum small">${played[sel].length < 18 ? `Thru ${played[sel].length}:` : 'Final:'} ${rel !== null ? `<b>(${esc(fmtPar(rel))})</b> ` : ''}${strokes} total shots</div>
+      <div class="sc-wrap">${half(rounds[sel], 0, 'Out')}${half(rounds[sel], 9, 'In')}</div>` : `<p class="muted">No holes played in round ${sel + 1}.</p>`}
       ${penalty}
       <div class="sc-legend tiny"><span><i class="sc-cell eagle"></i>Eagle or better</span><span><i class="sc-cell birdie"></i>Birdie</span><span><i class="sc-cell bogey"></i>Bogey</span><span><i class="sc-cell dbl"></i>Double bogey or worse</span></div>`;
-    $('#scClose').onclick = () => m.close();
-    $$('.sc-tab', m).forEach((b) => (b.onclick = () => { sel = Number(b.dataset.r); draw(); }));
+  };
+
+  // ---------- form ----------
+  const formTab = () => {
+    if (!form.available) return `<p class="muted" style="margin:18px 0 6px">${esc(form.reason || 'No recent results available.')}</p>`;
+    const bio = form.bio || {};
+    const bits = [bio.age && `${bio.age}`, bio.turnedPro && `turned pro ${bio.turnedPro}`, bio.college, bio.birthPlace].filter(Boolean);
+    const season = (form.season || []).map((st) => `<div class="fstat"><span>${esc(st.label)}</span><b>${esc(st.value)}</b>${st.rank ? `<i>${esc(st.rank)} on tour</i>` : ''}</div>`).join('');
+    const splits = (form.splits || []).filter((sp) => sp.events).map((sp) => `<div class="fsplit"><b>${esc(sp.label)}</b><span>${esc(sp.events)} events${sp.cutsMade ? `, ${esc(sp.cutsMade)} cuts made` : ''}${sp.topTen ? `, ${esc(sp.topTen)} top tens` : ''}${sp.earnings ? ` &middot; ${esc(sp.earnings)}` : ''}</span></div>`).join('');
+    const when = (iso) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+    const rows = (form.recent || []).map((r) => `<tr>
+      <td class="f-ev"><span>${esc(r.name)}</span><i>${esc(when(r.date))}</i></td>
+      <td class="c"><b>${esc(r.position || '-')}</b></td>
+      <td class="c ${parCls(toPar(r.score))}">${esc(r.score ?? '')}</td>
+      <td class="num hide-sm">${esc(r.earnings || '')}</td></tr>`).join('');
+    return `${bits.length ? `<p class="tiny muted" style="margin:0 0 10px">${bits.map((b) => esc(b)).join(' &middot; ')}</p>` : ''}
+      ${season ? `<div class="fstats">${season}</div>` : ''}
+      ${splits ? `<div class="fsplits">${splits}</div>` : ''}
+      ${rows ? `<div class="table-wrap"><table class="form-table"><thead><tr><th>Tournament</th><th class="c">Fin</th><th class="c">Score</th><th class="num hide-sm">Earned</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : '<p class="muted">No completed tournaments on record.</p>'}
+      <p class="tiny muted" style="margin:10px 0 0">From ESPN${form.updatedAt ? `, updated ${ago(new Date(form.updatedAt).toISOString())}` : ''}.</p>`;
+  };
+
+  let cardSel = null;
+  const draw = () => {
+    // Only offer the two-way switch when both sides have something in them.
+    const both = card.available && form.available;
+    const seg = both ? `<div class="seg g-seg" id="gSeg">
+        <button type="button" class="btn ${tab === 'card' ? 'on' : ''}" data-tab="card">Scorecard</button>
+        <button type="button" class="btn ${tab === 'form' ? 'on' : ''}" data-tab="form">Form</button>
+      </div>` : '';
+    m.innerHTML = `${head()}${seg}<div class="g-body">${tab === 'card' ? cardTab() : formTab()}</div>`;
+    shut();
+    $$('[data-tab]', m).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(); }));
+    $$('.sc-tab', m).forEach((b) => (b.onclick = () => { cardSel = Number(b.dataset.r); draw(); }));
   };
   draw();
 }
+
+// The old name, still used in a few places.
+const showScorecard = showGolfer;
 
 function showTiebreak(lb, managerId) {
   const me = lb.teams.find((t) => t.managerId === managerId);
