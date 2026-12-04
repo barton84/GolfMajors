@@ -216,7 +216,7 @@ const NAV_ICON = {
   field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
 };
-const MORE_VIEWS = ['rules', 'history', 'admin', 'account'];
+const MORE_VIEWS = ['rules', 'history', 'stats', 'admin', 'account'];
 
 // Park the pill over whichever tab is active. Measured rather than calculated, so it stays
 // right whatever the tab count or the phone width.
@@ -260,6 +260,7 @@ function setTabs(draft, active) {
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
   links.push(['history', '#/history', 'Past Winners']);
+  links.push(['stats', '#/stats', 'Stats']);
   links.push(['admin', '#/admin', 'Admin']);
   t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === active ? 'active' : ''}">${label}</a>`).join('');
   if (draft) {
@@ -303,7 +304,13 @@ function drawBottomNav(draft, active) {
   };
 }
 
+// Routing is asynchronous, so two of these can be in the air at once: tap Admin while the home
+// page is still fetching and the older run would finish last and throw you back. Each run carries
+// a ticket, and only the newest one is allowed to draw.
+let routeTicket = 0;
 async function route() {
+  const ticket = ++routeTicket;
+  const stale = () => ticket !== routeTicket;
   clearTimers();
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   // The draft room is a page of its own: no top bar, no tab bar, nothing but the draft.
@@ -313,13 +320,16 @@ async function route() {
   try {
     if (!parts.length) {
       await loadIndex();
+      if (stale()) return;
       cancelPending();
       if (!index.currentId) return renderEmpty();
       return go(`#/d/${index.currentId}`, true);
     }
-    if (parts[0] === 'history') { const stub = await currentDraftStub(); cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
+    if (parts[0] === 'history') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
+    if (parts[0] === 'stats') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderStats(); }
     if (parts[0] === 'admin') {
       const stub = await currentDraftStub();
+      if (stale()) return;
       cancelPending();
       setTabs(stub, 'admin');
       if (!isAdmin()) return renderLogin();
@@ -349,6 +359,7 @@ async function route() {
         return;
       }
       const [draft] = await Promise.all([api('GET', url), loadIndex()]);
+      if (stale()) return;
       cancelPending();
       loadedDraft = draft;
       return showView(draft, parts[2]);
@@ -356,6 +367,7 @@ async function route() {
     cancelPending();
     app.innerHTML = '<div class="card pad">Page not found. <a href="#/">Go home</a></div>';
   } catch (e) {
+    if (stale()) return;
     cancelPending();
     app.innerHTML = `<div class="notice bad">${esc(e.message)}</div><p><a href="#/">Back to home</a></p>`;
   }
@@ -430,7 +442,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.03.4';
+const APP_VERSION = '2026.12.04';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -1484,6 +1496,7 @@ const SHEET_ICON = {
   theme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 4.5a7.5 7.5 0 0 0 0 15z" fill="currentColor" stroke="none"/></svg>',
   login: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>',
   account: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/><path d="M17.5 3.5v3M16 5h3"/></svg>',
+  stats: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 20h16"/><path d="M7 20v-7M12 20V5M17 20v-10"/></svg>',
 };
 
 // A click on the backdrop reports the dialog itself as the target, but so does a click on the
@@ -1612,6 +1625,7 @@ function showMore(draft) {
     <h4>Tournament</h4>
     <a draggable="false" class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
     <a draggable="false" class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="#/stats"><span class="ic">${SHEET_ICON.stats}</span>Stats<span class="chev">&rsaquo;</span></a>
     <h4>Settings</h4>
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
@@ -1942,6 +1956,229 @@ function renderRules(draft) {
 }
 
 // ---------- history ----------
+// ---------- stats ----------
+// Five years of tournaments in one place. Three sections rather than one long page, because on a
+// phone the interesting number should never be six scrolls down.
+let statsTab = 'managers';
+let h2hA = null;
+let h2hB = null;
+let golferTab = 'picked';
+
+async function renderStats() {
+  const [stats] = await Promise.all([api('GET', '/stats'), loadIndex()]);
+  if (!stats.tournaments) {
+    app.innerHTML = `<div class="hero"><div><h1>Stats</h1></div></div>
+      <div class="card pad" style="text-align:center;padding:40px 16px"><p class="muted" style="margin:0">Nothing to count yet. Stats build themselves once a tournament is finalized.</p></div>`;
+    return;
+  }
+  const faces = new Map(stats.career.map((c) => [c.key, c]));
+  const avatars = new Map(Object.entries(stats.avatars || {}));
+  const face = (key, name, cls = 'sm') => {
+    const a = avatars.get(key);
+    return a
+      ? `<span class="face ${cls}"><img src="${esc(avatarUrl(a))}" alt="" loading="lazy" /></span>`
+      : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
+  };
+  const span = stats.years.length > 1 ? `${stats.years[0]} to ${stats.years[stats.years.length - 1]}` : String(stats.years[0] || '');
+  // Open the matchup on whoever is signed in on this device, against the most decorated rival.
+  if (!h2hA) {
+    const mine = store.get('me')?.name;
+    h2hA = (mine && stats.career.find((c) => personSlug(c.name) === personSlug(mine))?.key) || stats.career[0]?.key || null;
+  }
+  if (!h2hB || h2hB === h2hA) h2hB = stats.career.find((c) => c.key !== h2hA)?.key || null;
+
+  const draw = () => {
+    app.innerHTML = `<div class="hero"><div><h1>Stats</h1>
+        <div class="meta"><span class="pill">${stats.tournaments} tournaments</span><span class="pill">${span}</span><span class="pill">${stats.picks.toLocaleString()} picks</span></div></div></div>
+      <div class="seg g-seg" id="stSeg" style="margin-top:0">
+        <button type="button" class="btn ${statsTab === 'managers' ? 'on' : ''}" data-st="managers">Managers</button>
+        <button type="button" class="btn ${statsTab === 'drafting' ? 'on' : ''}" data-st="drafting">Drafting</button>
+        <button type="button" class="btn ${statsTab === 'golfers' ? 'on' : ''}" data-st="golfers">Golfers</button>
+      </div>
+      <div class="g-body">${statsTab === 'managers' ? managersTab() : statsTab === 'drafting' ? draftingTab() : golfersTab()}</div>`;
+    $$('[data-st]').forEach((b) => (b.onclick = () => { statsTab = b.dataset.st; draw(); }));
+    $$('[data-side]').forEach((sel) => (sel.onchange = () => {
+      if (sel.dataset.side === 'a') h2hA = sel.value; else h2hB = sel.value;
+      draw();
+      const el = $(`[data-side="${sel.dataset.side}"]`);
+      if (el) el.focus({ preventScroll: true });
+    }));
+    $$('[data-gt]').forEach((b) => (b.onclick = () => { golferTab = b.dataset.gt; draw(); }));
+  };
+
+  // ----- managers -----
+  function managersTab() {
+    const top = stats.career[0];
+    const rows = stats.career.map((c) => `<tr>
+      <td><div class="st-who">${face(c.key, c.name)}<b>${esc(c.name)}</b></div></td>
+      <td class="num">${c.played}</td>
+      <td class="num"><b>${c.wins}</b></td>
+      <td class="num hide-s">${c.second}</td>
+      <td class="num hide-s">${c.third}</td>
+      <td class="num">${c.avgFinish}</td>
+      <td class="num">${ratingBar(c.rating)}</td>
+    </tr>`).join('');
+    return `${top ? `<div class="st-lead card">${face(top.key, top.name, 'lg')}
+        <div><div class="tiny muted">Most wins</div><div class="st-big">${esc(top.name)}</div>
+        <div class="tiny muted">${top.wins} from ${top.played}, ${top.podiums} times on the podium</div></div></div>` : ''}
+      <h2 class="st-h">The record book</h2>
+      <div class="card"><div class="table-wrap"><table class="st-table">
+        <thead><tr><th>Manager</th><th class="num">Played</th><th class="num">Won</th><th class="num hide-s">2nd</th><th class="num hide-s">3rd</th><th class="num">Avg</th><th class="num" style="min-width:104px">Rating</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+        <p class="st-note">Rating puts every finish on the same scale, so winning a field of four is not worth the same as winning a field of ten. 100 is a win, 0 is last.</p>
+      </div>
+      ${majorsCard()}
+      ${h2hCard()}`;
+  }
+
+  function majorsCard() {
+    const { majors, wins } = stats.majors;
+    const get = (k, m) => wins.find((w) => w.key === k && w.major === m)?.wins || 0;
+    const winners = stats.career.filter((c) => c.wins);
+    return `<h2 class="st-h">Who owns what</h2>
+      <div class="card"><div class="table-wrap"><table class="st-table stick">
+        <thead><tr><th>Manager</th>${majors.map((m) => `<th class="c">${esc(shortMajor(m.name))}</th>`).join('')}</tr></thead>
+        <tbody>${winners.map((c) => `<tr><td><div class="st-who">${face(c.key, c.name)}<b>${esc(c.name)}</b></div></td>
+          ${majors.map((m) => { const n = get(c.key, m.name); return `<td class="c">${n ? `<span class="st-trophy">${n}</span>` : '<span class="muted">-</span>'}</td>`; }).join('')}</tr>`).join('')}
+        </tbody></table></div>
+        <p class="st-note">${majors.map((m) => `${shortMajor(m.name)} ${m.played}`).join(' &middot; ')} played.</p>
+      </div>`;
+  }
+
+  function h2hCard() {
+    const all = stats.career;
+    if (all.length < 2) return '';
+    const left = all.find((c) => c.key === h2hA) || all[0];
+    const right = all.find((c) => c.key === h2hB && c.key !== left.key) || all.find((c) => c.key !== left.key);
+    h2hA = left.key;
+    h2hB = right.key;
+
+    const pair = stats.h2h.find((p) => (p.a === left.key && p.b === right.key) || (p.b === left.key && p.a === right.key));
+    const flip = pair && pair.a !== left.key;
+    const lw = pair ? (flip ? pair.bWins : pair.aWins) : 0;
+    const rw = pair ? (flip ? pair.aWins : pair.bWins) : 0;
+    const ties = pair?.ties || 0;
+    const met = lw + rw + ties;
+
+    const pick = (side, chosen, other) => `<label class="st-pick">
+      <select data-side="${side}" aria-label="${side === 'a' ? 'First manager' : 'Second manager'}">
+        ${all.map((c) => `<option value="${esc(c.key)}" ${c.key === chosen.key ? 'selected' : ''} ${c.key === other.key ? 'disabled' : ''}>${esc(c.name)}</option>`).join('')}
+      </select></label>`;
+
+    const meetings = (pair?.meetings || []).map((m) => {
+      const a = flip ? m.bRank : m.aRank;
+      const b = flip ? m.aRank : m.bRank;
+      return `<div class="st-meet">
+        <div class="st-meet-n">${esc(m.name)}</div>
+        <div class="st-meet-r ${a < b ? 'win' : ''}">${ordinal(a)}</div>
+        <div class="st-meet-r ${b < a ? 'win' : ''}">${ordinal(b)}</div>
+      </div>`;
+    }).join('');
+
+    return `<h2 class="st-h">Head to head</h2>
+      <div class="card pad st-vs">
+        <div class="st-picks">${pick('a', left, right)}<span class="st-vs-x">vs</span>${pick('b', right, left)}</div>
+        ${met ? `<div class="st-board">
+            <div class="st-side"><div class="st-tally ${lw > rw ? 'win' : ''}">${lw}</div>${face(left.key, left.name, 'md')}<div class="st-side-n">${esc(left.name)}</div></div>
+            <div class="st-dash">-</div>
+            <div class="st-side"><div class="st-tally ${rw > lw ? 'win' : ''}">${rw}</div>${face(right.key, right.name, 'md')}<div class="st-side-n">${esc(right.name)}</div></div>
+          </div>
+          <p class="st-sub">${met} tournament${met === 1 ? '' : 's'} together${ties ? `, ${ties} finished level` : ''}</p>
+          <div class="st-meets"><div class="st-meet head"><div class="st-meet-n">Tournament</div><div class="st-meet-r">${esc(left.name)}</div><div class="st-meet-r">${esc(right.name)}</div></div>${meetings}</div>`
+        : `<div class="st-board empty"><p class="muted" style="margin:0">${esc(left.name)} and ${esc(right.name)} have never played the same tournament.</p></div>`}
+      </div>`;
+  }
+
+  // ----- drafting -----
+  function draftingTab() {
+    const d = stats.drafting;
+    const real = d.filter((x) => x.picks >= 40);
+    const best = [...real].sort((a, b) => b.cutPct - a.cutPct)[0];
+    const loose = [...real].sort((a, b) => b.firstRoundCutPct - a.firstRoundCutPct)[0];
+    const steal = stats.steals[0];
+    return `<div class="st-cards">
+        ${best ? statCard(face(best.key, best.name, 'md'), best.name, `${best.cutPct}% of picks made the cut`, 'Most reliable') : ''}
+        ${steal ? statCard(face(steal.key, steal.manager, 'md'), steal.golfer, `${steal.manager} took him in round ${steal.round} and he finished ${ordinal(steal.pos)}`, 'Best steal') : ''}
+        ${loose ? statCard(face(loose.key, loose.name, 'md'), loose.name, `${loose.firstRoundCutPct}% of his first round picks missed the cut`, 'Most first round busts') : ''}
+      </div>
+      <h2 class="st-h">Picking record</h2>
+      <div class="card"><div class="table-wrap"><table class="st-table">
+        <thead><tr><th>Manager</th><th class="num hide-s">Picks</th><th class="num">Made cut</th><th class="num">Top 10</th><th class="num hide-s">Avg finish</th><th class="num">R1 busts</th></tr></thead>
+        <tbody>${d.map((m) => `<tr>
+          <td><div class="st-who">${face(m.key, m.name)}<b>${esc(m.name)}</b></div></td>
+          <td class="num hide-s">${m.picks}</td>
+          <td class="num">${m.cutPct}%</td>
+          <td class="num">${m.top10Pct}%</td>
+          <td class="num hide-s">${m.avgPlace ?? '-'}</td>
+          <td class="num ${m.firstRoundCutPct >= 30 ? 'bad-n' : ''}">${m.firstRoundCutPct}%</td>
+        </tr>`).join('')}</tbody></table></div>
+        <p class="st-note">R1 busts is how often a first round pick went home after Friday.</p>
+      </div>
+      <h2 class="st-h">Steals</h2>
+      <div class="card"><div class="st-list">${stats.steals.map((x) => `<div class="st-row">
+          <div class="st-who">${face(x.key, x.manager)}<div><div class="st-nm">${esc(x.golfer)}</div><div class="tiny muted">${esc(x.manager)} &middot; ${esc(x.tournament.name)}</div></div></div>
+          <div class="st-pair"><b>${x.pos === null ? '-' : ordinal(x.pos)}</b><span>round ${x.round}</span></div>
+        </div>`).join('')}</div>
+        <p class="st-note">Taken in round 5 or later and still finished top 10.</p>
+      </div>
+      <h2 class="st-h">Busts</h2>
+      <div class="card"><div class="st-list">${stats.busts.map((x) => `<div class="st-row">
+          <div class="st-who">${face(x.key, x.manager)}<div><div class="st-nm">${esc(x.golfer)}</div><div class="tiny muted">${esc(x.manager)} &middot; ${esc(x.tournament.name)}</div></div></div>
+          <div class="st-pair"><b class="bad-n">Cut</b><span>round ${x.round}</span></div>
+        </div>`).join('')}</div>
+        <p class="st-note">Gone by the weekend, and taken in the first two rounds.</p>
+      </div>
+      <h2 class="st-h">Does picking first help?</h2>
+      <div class="card"><div class="table-wrap"><table class="st-table">
+        <thead><tr><th class="c">Slot</th><th class="num">Drafted from</th><th class="num">Wins</th><th class="num" style="min-width:104px">Rating</th></tr></thead>
+        <tbody>${stats.draftPos.map((p) => `<tr><td class="c"><b>${p.pos}</b></td><td class="num">${p.n}</td><td class="num">${p.wins}</td><td class="num">${ratingBar(p.rating)}</td></tr>`).join('')}</tbody>
+      </table></div><p class="st-note">${draftPosVerdict()}</p></div>`;
+  }
+
+  function draftPosVerdict() {
+    const solid = stats.draftPos.filter((p) => p.n >= 8);
+    if (solid.length < 2) return 'Not enough drafts yet to say.';
+    const hi = solid.reduce((a, b) => (b.rating > a.rating ? b : a));
+    const lo = solid.reduce((a, b) => (b.rating < a.rating ? b : a));
+    return hi.rating - lo.rating < 12
+      ? `Barely. Across ${stats.tournaments} drafts the slots finish within ${hi.rating - lo.rating} rating points of each other.`
+      : `Slot ${hi.pos} has done best at ${hi.rating} and slot ${lo.pos} worst at ${lo.rating}. On ${stats.tournaments} drafts that gap is still as likely to be luck as an edge.`;
+  }
+
+  // ----- golfers -----
+  function golfersTab() {
+    const g = stats.golfers;
+    const list = golferTab === 'picked' ? g.mostPicked : golferTab === 'best' ? g.best : g.worst;
+    const note = golferTab === 'picked'
+      ? 'By how often somebody called their name. Where the count ties, the better average finish comes first.'
+      : golferTab === 'best'
+        ? 'Average finishing place when drafted. Four picks or more.'
+        : 'The ones who keep letting everybody down. Four picks or more.';
+    return `<div class="seg g-seg" style="margin-top:0">
+        <button type="button" class="btn ${golferTab === 'picked' ? 'on' : ''}" data-gt="picked">Most picked</button>
+        <button type="button" class="btn ${golferTab === 'best' ? 'on' : ''}" data-gt="best">Best return</button>
+        <button type="button" class="btn ${golferTab === 'worst' ? 'on' : ''}" data-gt="worst">Worst</button>
+      </div>
+      <div class="card" style="margin-top:10px"><div class="table-wrap"><table class="st-table">
+        <thead><tr><th>Golfer</th><th class="num">Picks</th><th class="num">Made cut</th><th class="num">Avg finish</th><th class="num hide-s">Wins</th></tr></thead>
+        <tbody>${list.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${x.picks}</td><td class="num">${x.cutPct}%</td><td class="num">${x.avgPlace ?? '-'}</td><td class="num hide-s">${x.wins || '-'}</td></tr>`).join('')}</tbody>
+      </table></div><p class="st-note">${note}</p></div>
+      <h2 class="st-h">Everybody has a guy</h2>
+      <div class="card"><div class="st-list">${g.favourites.map((f) => `<div class="st-row">
+          <div class="st-who">${face(f.key, f.name)}<div><div class="st-nm">${esc(f.golfer)}</div><div class="tiny muted">${esc(f.name)}</div></div></div>
+          <div class="st-pair"><b>${f.picks}</b><span>${f.picks === 1 ? 'time' : 'times'}</span></div>
+        </div>`).join('')}</div>
+        <p class="st-note">The golfer each manager has drafted more than any other.</p>
+      </div>`;
+  }
+
+  draw();
+}
+
+const shortMajor = (m) => ({ 'The Masters': 'Masters', 'PGA Championship': 'PGA', 'U.S. Open': 'U.S. Open', 'The Open': 'The Open', 'The Players': 'Players' }[m] || m);
+const ratingBar = (n) => `<span class="st-bar" title="${n} of 100"><em><i style="width:${Math.max(3, Math.min(100, n))}%"></i></em><b>${n}</b></span>`;
+const statCard = (face, name, line, label) => `<div class="card st-card">${face}<div><div class="tiny muted">${esc(label)}</div><div class="st-big">${esc(name)}</div><div class="tiny muted">${esc(line)}</div></div></div>`;
+
 async function renderHistory() {
   const [{ winners }] = await Promise.all([api('GET', '/history'), loadIndex()]);
   const counts = {};
@@ -2393,6 +2630,7 @@ async function drawPeople() {
       <div class="pact">
         ${p.locked || p.failed ? `<button class="btn sm accent" data-unlock="${esc(p.name)}">Unlock</button>` : ''}
         <button class="btn sm" data-photo="${esc(p.name)}">Photo</button>
+        <button class="btn sm" data-merge="${esc(p.name)}" title="Move this person's history onto another name">Merge</button>
         <button class="btn sm" data-setpin="${esc(p.name)}">${p.hasPin ? 'Reset PIN' : 'Set PIN'}</button>
         ${p.hasPin ? `<button class="btn sm danger" data-clearpin="${esc(p.name)}" title="Remove PIN">Clear</button>` : ''}
       </div></div>`).join('') || '<div class="person muted">No managers yet.</div>'}
@@ -2413,6 +2651,65 @@ async function drawPeople() {
     const p = people.find((x) => x.name === b.dataset.photo);
     adminPhoto(p);
   }));
+  $$('[data-merge]').forEach((b) => (b.onclick = () => mergeBox(b.dataset.merge, people)));
+}
+
+// One person, two records. Names drift between the spreadsheets and the app, so this moves a
+// whole history onto the name you want to keep.
+function mergeBox(from, people) {
+  const others = people.filter((p) => p.name !== from);
+  const m = $('#modal');
+  const draw = (plan, chosen) => {
+    m.innerHTML = `<h3>Merge ${esc(from)}</h3>
+      <p class="tiny muted" style="margin:0 0 12px">${esc(from)}'s tournaments, winners list entries, PIN and photo all move onto the name you pick, and ${esc(from)} disappears from this list. This cannot be undone from here, so take a backup first.</p>
+      <label class="field">Move ${esc(from)} into<select id="mgInto"><option value="">Choose a name</option>${others.map((p) => `<option ${p.name === chosen ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+      <div id="mgPlan" class="mg-plan">${plan ? planHtml(plan) : '<span class="muted">Pick a name to see what would change.</span>'}</div>
+      <div class="notice bad" id="mgErr" hidden></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px">
+        <button class="btn" id="mgCancel">Cancel</button>
+        <button class="btn primary" id="mgGo" ${plan && !plan.clashes?.length ? '' : 'disabled'}>Merge</button>
+      </div>`;
+    $('#mgCancel').onclick = () => m.close();
+    $('#mgInto').onchange = () => preview();
+    $('#mgGo').onclick = () => go();
+  };
+  const planHtml = (p) => {
+    if (p.clashes?.length) {
+      const list = p.clashes.slice(0, 3).map(esc).join(', ');
+      const rest = p.clashes.length > 3 ? ` and ${p.clashes.length - 3} more` : '';
+      return `<div class="notice bad" style="margin:0">Both names played ${p.clashes.length} of the same ${p.clashes.length === 1 ? 'tournament' : 'tournaments'} (${list}${rest}), so they cannot be the same person. Take one of them out of those tournaments first.</div>`;
+    }
+    const bits = [];
+    bits.push(`<div><b>${p.tournaments.length}</b> tournament${p.tournaments.length === 1 ? '' : 's'} move to ${esc(p.into)}</div>`);
+    if (p.winnerRows) bits.push(`<div><b>${p.winnerRows}</b> row${p.winnerRows === 1 ? '' : 's'} in the winners list</div>`);
+    if (p.pinMoves) bits.push(`<div>${esc(p.from)}'s PIN becomes ${esc(p.into)}'s</div>`);
+    if (p.pinKept) bits.push(`<div>${esc(p.into)} already has a PIN, so theirs is kept</div>`);
+    if (p.photoMoves) bits.push(`<div>${esc(p.from)}'s photo moves across</div>`);
+    return bits.join('') || '<span class="muted">Nothing recorded under that name.</span>';
+  };
+  const preview = () => guard(async () => {
+    const into = $('#mgInto').value;
+    if (!into) return draw(null, '');
+    const r = await api('POST', '/admin/merge-people', { from, into });
+    draw(r.plan, into);
+  });
+  const go = () => guard(async () => {
+    const into = $('#mgInto').value;
+    if (!(await confirmBox(`Merge ${from} into ${into}?`, `Everything under ${esc(from)} moves across and that name is gone for good.`, 'Merge'))) return;
+    try {
+      await api('POST', '/admin/merge-people', { from, into, apply: true });
+    } catch (e) {
+      $('#mgErr').textContent = e.message;
+      $('#mgErr').hidden = false;
+      return;
+    }
+    m.close();
+    toast(`${from} merged into ${into}`);
+    await loadIndex();
+    drawPeople();
+  });
+  draw(null, '');
+  m.showModal();
 }
 
 // Setting someone else's photo for them, for the ones who will never do it themselves.
