@@ -99,3 +99,48 @@ test('it will not merge a name into itself, or a name that is not there', async 
 test('it needs the admin', async () => {
   assert.equal((await call('POST', '/admin/merge-people', { from: 'Eric', into: 'Cody' })).status, 401);
 });
+
+test('a PIN carried over by a merge still works under the surviving name', async () => {
+  const d = (await call('POST', '/admin/drafts', { year: 2027, major: 'The Players', managers: [{ name: 'Oldname', pin: '7777' }, { name: 'Cody' }] }, true)).data;
+  // Newname has no PIN of its own, so Oldname's travels across.
+  await call('POST', '/admin/drafts', { year: 2027, major: 'The Masters', managers: [{ name: 'Newname' }, { name: 'Walker' }] }, true);
+  const r = await call('POST', '/admin/merge-people', { from: 'Oldname', into: 'Newname', apply: true }, true);
+  assert.equal(r.status, 200);
+  assert.equal(r.data.merged.pinMoves, true);
+
+  const fresh = (await call('GET', `/draft/${d.id}`)).data;
+  const mid = fresh.managers.find((m) => m.name === 'Newname').id;
+  assert.equal((await call('POST', `/draft/${d.id}/watchlist`, { managerId: mid, pin: '7777', keys: [] })).status, 200);
+  assert.equal((await call('POST', `/draft/${d.id}/watchlist`, { managerId: mid, pin: '1111', keys: [] })).status, 403);
+});
+
+test('a merge also reaches the standings stored on a finished tournament', async () => {
+  const sheet = {
+    year: 2020, tournament: 'The Masters', rounds: 2, par: 72,
+    managers: ['Spellingone', 'Walker'],
+    picks: [
+      { round: 1, slot: 1, manager: 'Spellingone', name: 'One', key: 'one' },
+      { round: 1, slot: 2, manager: 'Walker', name: 'Two', key: 'two' },
+      { round: 2, slot: 1, manager: 'Walker', name: 'Three', key: 'three' },
+      { round: 2, slot: 2, manager: 'Spellingone', name: 'Four', key: 'four' },
+    ],
+    standings: [{ manager: 'Spellingone', rank: 1, strokes: 550 }, { manager: 'Walker', rank: 2, strokes: 560 }],
+    golfers: [
+      { key: 'one', name: 'One', rounds: [68, 68, 68, 68], pos: '1', status: 'active' },
+      { key: 'two', name: 'Two', rounds: [70, 70, 70, 70], pos: 'T4', status: 'active' },
+      { key: 'three', name: 'Three', rounds: [72, 72, 72, 72], pos: 'T9', status: 'active' },
+      { key: 'four', name: 'Four', rounds: [71, 71, 71, 71], pos: 'T6', status: 'active' },
+    ],
+  };
+  await call('POST', '/admin/import-history', { tournament: sheet, replace: true }, true);
+  // Spellingtwo plays a different year, so there is no clash.
+  await call('POST', '/admin/drafts', { year: 2020, major: 'The Open', managers: [{ name: 'Spellingtwo' }, { name: 'Walker' }] }, true);
+
+  assert.equal((await call('POST', '/admin/merge-people', { from: 'Spellingone', into: 'Spellingtwo', apply: true }, true)).status, 200);
+
+  const after = (await call('GET', '/draft/hist-2020-the-masters')).data;
+  assert.ok(after.managers.some((m) => m.name === 'Spellingtwo'));
+  assert.ok(after.final.leaderboard.teams.some((t) => t.manager === 'Spellingtwo'));
+  assert.ok(!after.final.leaderboard.teams.some((t) => t.manager === 'Spellingone'));
+  assert.ok(!after.final.recordedOrder.includes('Spellingone'));
+});

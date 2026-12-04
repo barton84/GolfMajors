@@ -442,7 +442,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.04';
+const APP_VERSION = '2026.12.04.2';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -2630,6 +2630,7 @@ async function drawPeople() {
       <div class="pact">
         ${p.locked || p.failed ? `<button class="btn sm accent" data-unlock="${esc(p.name)}">Unlock</button>` : ''}
         <button class="btn sm" data-photo="${esc(p.name)}">Photo</button>
+        <button class="btn sm" data-rename="${esc(p.name)}" title="Change this person's name and keep their history">Rename</button>
         <button class="btn sm" data-merge="${esc(p.name)}" title="Move this person's history onto another name">Merge</button>
         <button class="btn sm" data-setpin="${esc(p.name)}">${p.hasPin ? 'Reset PIN' : 'Set PIN'}</button>
         ${p.hasPin ? `<button class="btn sm danger" data-clearpin="${esc(p.name)}" title="Remove PIN">Clear</button>` : ''}
@@ -2652,6 +2653,78 @@ async function drawPeople() {
     adminPhoto(p);
   }));
   $$('[data-merge]').forEach((b) => (b.onclick = () => mergeBox(b.dataset.merge, people)));
+  $$('[data-rename]').forEach((b) => (b.onclick = () => renameBox(b.dataset.rename)));
+}
+
+// The same person under a new name. Everything they have done follows the person, not the
+// spelling, so the history is rewritten rather than left behind under the old name.
+function renameBox(from) {
+  const m = $('#modal');
+  let plan = null;
+  const draw = () => {
+    m.innerHTML = `<h3>Rename ${esc(from)}</h3>
+      <p class="tiny muted" style="margin:0 0 12px">Their tournaments, winners list entries, PIN and photo all come with them. Nothing in the history is lost, it just reads the new name.</p>
+      <label class="field">New name<input id="rnTo" maxlength="40" autocomplete="off" spellcheck="false" value="${esc(from)}" /></label>
+      <div id="rnPlan" class="mg-plan">${plan ? planHtml(plan) : '<span class="muted">Type the new name to see what will change.</span>'}</div>
+      <div class="notice bad" id="rnErr" hidden></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px">
+        <button class="btn" id="rnCancel">Cancel</button>
+        <button class="btn primary" id="rnGo" ${plan && !plan.taken && !plan.unchanged ? '' : 'disabled'}>Rename</button>
+      </div>`;
+    const input = $('#rnTo');
+    $('#rnCancel').onclick = () => m.close();
+    $('#rnGo').onclick = () => go();
+    let t;
+    input.oninput = () => { clearTimeout(t); t = setTimeout(preview, 350); };
+    input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); preview().then(() => { if (plan && !plan.taken && !plan.unchanged) go(); }); } };
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  const planHtml = (p) => {
+    if (p.taken) return `<div class="notice bad" style="margin:0">${esc(p.takenName)} already goes by that name. Two people cannot share one, so use Merge if they are the same person.</div>`;
+    if (p.unchanged) return '<span class="muted">That is the name they already have.</span>';
+    const bits = [`<div><b>${p.tournaments.length}</b> tournament${p.tournaments.length === 1 ? '' : 's'} will read ${esc(p.to)}</div>`];
+    if (p.winnerRows) bits.push(`<div><b>${p.winnerRows}</b> row${p.winnerRows === 1 ? '' : 's'} in the winners list</div>`);
+    if (p.keepsPin) bits.push('<div>Their PIN still works, no need to set it again</div>');
+    if (p.keepsPhoto) bits.push('<div>Their photo comes with them</div>');
+    return bits.join('');
+  };
+  const preview = () => guard(async () => {
+    const to = $('#rnTo').value.trim();
+    if (!to) { plan = null; return redraw(); }
+    const r = await api('POST', '/admin/rename-person', { from, to });
+    plan = r.plan;
+    redraw();
+  });
+  // Redraw without stealing the caret mid-typing.
+  const redraw = () => {
+    const input = $('#rnTo');
+    const caret = input ? input.selectionStart : null;
+    const val = input ? input.value : from;
+    draw();
+    const next = $('#rnTo');
+    if (next) {
+      next.value = val;
+      if (caret !== null) next.setSelectionRange(caret, caret);
+    }
+  };
+  const go = () => guard(async () => {
+    const to = $('#rnTo').value.trim();
+    if (!(await confirmBox(`Rename ${from} to ${to}?`, `Every tournament, winners row, PIN and photo moves across. ${esc(from)} will no longer appear anywhere.`, 'Rename'))) return;
+    try {
+      await api('POST', '/admin/rename-person', { from, to, apply: true });
+    } catch (e) {
+      $('#rnErr').textContent = e.message;
+      $('#rnErr').hidden = false;
+      return;
+    }
+    m.close();
+    toast(`${from} is now ${to}`);
+    await loadIndex();
+    drawPeople();
+  });
+  draw();
+  m.showModal();
 }
 
 // One person, two records. Names drift between the spreadsheets and the app, so this moves a
