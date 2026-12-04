@@ -188,7 +188,7 @@ test('the endpoint builds, caches, and rebuilds when a tournament changes', asyn
 
   const empty = await call('GET', '/stats');
   assert.equal(empty.status, 200);
-  assert.equal(empty.data.tournaments, 0);
+  assert.equal(empty.data.all.tournaments, 0);
 
   const sheet = {
     year: 2021, tournament: 'The Masters', rounds: 2, par: 72,
@@ -211,8 +211,11 @@ test('the endpoint builds, caches, and rebuilds when a tournament changes', asyn
 
   const fresh = await call('GET', '/stats');
   assert.equal(fresh.data.cached, false);
-  assert.equal(fresh.data.tournaments, 1);
-  assert.equal(fresh.data.career.find((c) => c.name === 'Ann').wins, 1);
+  assert.equal(fresh.data.all.tournaments, 1);
+  assert.equal(fresh.data.all.career.find((c) => c.name === 'Ann').wins, 1);
+  // The Masters is a major by name, so it lands in that scope and nowhere else.
+  assert.equal(fresh.data.majors.tournaments, 1);
+  assert.equal(fresh.data.regular.tournaments, 0);
 
   assert.equal((await call('GET', '/stats')).data.cached, true, 'second visit is served from the cache');
 
@@ -221,6 +224,6 @@ test('the endpoint builds, caches, and rebuilds when a tournament changes', asyn
   await call('POST', '/admin/import-history', { tournament: changed, replace: true }, token);
   const again = await call('GET', '/stats');
   assert.equal(again.data.cached, false);
-  assert.equal(again.data.career.find((c) => c.name === 'Bob').wins, 1);
-  assert.equal(again.data.career.find((c) => c.name === 'Ann').wins, 0);
+  assert.equal(again.data.all.career.find((c) => c.name === 'Bob').wins, 1);
+  assert.equal(again.data.all.career.find((c) => c.name === 'Ann').wins, 0);
 });

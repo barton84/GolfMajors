@@ -1,4 +1,5 @@
 // Fantasy Golf Draft - single page app (no build step)
+import { CROP_MAX_ZOOM, cropFit, cropStart, cropClamp, cropRect } from './crop.mjs';
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const app = $('#app');
@@ -120,6 +121,8 @@ function mgrColor(draft, managerId) {
   return m.color ? [m.color, m.colorText || '#fff'] : PALETTE[i % PALETTE.length];
 }
 // Tournaments are written several ways across five years of spreadsheets. One id each.
+// The four. Mirrors lib/majors.mjs, which is the authority; this is only for what the form shows.
+const MAJOR_TITLES = ['The Masters', 'PGA Championship', 'U.S. Open', 'The Open'];
 const MAJOR_ALIAS = {
   'the masters': 'the-masters', masters: 'the-masters',
   'pga championship': 'pga-championship', pga: 'pga-championship',
@@ -442,7 +445,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.04.2';
+const APP_VERSION = '2026.12.04.4';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -1960,36 +1963,61 @@ function renderRules(draft) {
 // Five years of tournaments in one place. Three sections rather than one long page, because on a
 // phone the interesting number should never be six scrolls down.
 let statsTab = 'managers';
+let statsScope = 'majors';
 let h2hA = null;
 let h2hB = null;
 let golferTab = 'picked';
 
 async function renderStats() {
-  const [stats] = await Promise.all([api('GET', '/stats'), loadIndex()]);
-  if (!stats.tournaments) {
+  const [bundle] = await Promise.all([api('GET', '/stats'), loadIndex()]);
+  if (!bundle.all?.tournaments) {
     app.innerHTML = `<div class="hero"><div><h1>Stats</h1></div></div>
       <div class="card pad" style="text-align:center;padding:40px 16px"><p class="muted" style="margin:0">Nothing to count yet. Stats build themselves once a tournament is finalized.</p></div>`;
     return;
   }
-  const faces = new Map(stats.career.map((c) => [c.key, c]));
-  const avatars = new Map(Object.entries(stats.avatars || {}));
+  // All three scopes arrive together, so switching between them is a redraw rather than a wait.
+  const SCOPES = [['majors', 'Majors'], ['all', 'All'], ['regular', 'Regular']];
+  const have = SCOPES.filter(([k]) => bundle[k]?.tournaments);
+  if (!have.some(([k]) => k === statsScope)) statsScope = have[0]?.[0] || 'all';
+
+  const avatars = new Map(Object.entries(bundle.avatars || {}));
   const face = (key, name, cls = 'sm') => {
     const a = avatars.get(key);
     return a
       ? `<span class="face ${cls}"><img src="${esc(avatarUrl(a))}" alt="" loading="lazy" /></span>`
       : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
   };
-  const span = stats.years.length > 1 ? `${stats.years[0]} to ${stats.years[stats.years.length - 1]}` : String(stats.years[0] || '');
-  // Open the matchup on whoever is signed in on this device, against the most decorated rival.
-  if (!h2hA) {
-    const mine = store.get('me')?.name;
-    h2hA = (mine && stats.career.find((c) => personSlug(c.name) === personSlug(mine))?.key) || stats.career[0]?.key || null;
-  }
-  if (!h2hB || h2hB === h2hA) h2hB = stats.career.find((c) => c.key !== h2hA)?.key || null;
+
+  // Everything below reads these, and they are refreshed on every draw so a change of scope
+  // reaches each table without the page being rebuilt from scratch.
+  let stats, faces, span;
+  const scopeLabel = () => {
+    const n = stats.tournaments;
+    const word = n === 1 ? 'tournament' : 'tournaments';
+    if (statsScope === 'majors') return `${n} ${n === 1 ? 'major' : 'majors'}`;
+    if (statsScope === 'regular') return `${n} regular ${word}`;
+    return `${n} ${word}`;
+  };
+  const scopeBar = () => (have.length > 1
+    ? `<div class="seg st-scope">${have.map(([k, label]) => `<button type="button" class="btn ${k === statsScope ? 'on' : ''}" data-scope="${k}">${label}<i>${bundle[k].tournaments}</i></button>`).join('')}</div>`
+    : '');
 
   const draw = () => {
+    stats = bundle[statsScope] || bundle.all;
+    faces = new Map(stats.career.map((c) => [c.key, c]));
+    span = stats.years.length > 1 ? `${stats.years[0]} to ${stats.years[stats.years.length - 1]}` : String(stats.years[0] || '');
+    // Whoever is signed in on this device opens the matchup, against the most decorated rival.
+    // A scope can leave one of them out, so both are checked every time.
+    const mine = store.get('me')?.name;
+    if (!h2hA || !stats.career.some((c) => c.key === h2hA)) {
+      h2hA = (mine && stats.career.find((c) => personSlug(c.name) === personSlug(mine))?.key) || stats.career[0]?.key || null;
+    }
+    if (!h2hB || h2hB === h2hA || !stats.career.some((c) => c.key === h2hB)) {
+      h2hB = stats.career.find((c) => c.key !== h2hA)?.key || null;
+    }
     app.innerHTML = `<div class="hero"><div><h1>Stats</h1>
-        <div class="meta"><span class="pill">${stats.tournaments} tournaments</span><span class="pill">${span}</span><span class="pill">${stats.picks.toLocaleString()} picks</span></div></div></div>
+        <div class="meta"><span class="pill">${scopeLabel()}</span><span class="pill">${span}</span><span class="pill">${stats.picks.toLocaleString()} picks</span></div></div></div>
+      ${scopeBar()}
       <div class="seg g-seg" id="stSeg" style="margin-top:0">
         <button type="button" class="btn ${statsTab === 'managers' ? 'on' : ''}" data-st="managers">Managers</button>
         <button type="button" class="btn ${statsTab === 'drafting' ? 'on' : ''}" data-st="drafting">Drafting</button>
@@ -1997,6 +2025,7 @@ async function renderStats() {
       </div>
       <div class="g-body">${statsTab === 'managers' ? managersTab() : statsTab === 'drafting' ? draftingTab() : golfersTab()}</div>`;
     $$('[data-st]').forEach((b) => (b.onclick = () => { statsTab = b.dataset.st; draw(); }));
+    $$('[data-scope]').forEach((b) => (b.onclick = () => { statsScope = b.dataset.scope; draw(); window.scrollTo({ top: 0, behavior: 'instant' }); }));
     $$('[data-side]').forEach((sel) => (sel.onchange = () => {
       if (sel.dataset.side === 'a') h2hA = sel.value; else h2hB = sel.value;
       draw();
@@ -2020,7 +2049,7 @@ async function renderStats() {
     </tr>`).join('');
     return `${top ? `<div class="st-lead card">${face(top.key, top.name, 'lg')}
         <div><div class="tiny muted">Most wins</div><div class="st-big">${esc(top.name)}</div>
-        <div class="tiny muted">${top.wins} from ${top.played}, ${top.podiums} times on the podium</div></div></div>` : ''}
+        <div class="tiny muted">${top.wins} from ${top.played}, ${top.podiums} ${top.podiums === 1 ? 'time' : 'times'} on the podium</div></div></div>` : ''}
       <h2 class="st-h">The record book</h2>
       <div class="card"><div class="table-wrap"><table class="st-table">
         <thead><tr><th>Manager</th><th class="num">Played</th><th class="num">Won</th><th class="num hide-s">2nd</th><th class="num hide-s">3rd</th><th class="num">Avg</th><th class="num" style="min-width:104px">Rating</th></tr></thead>
@@ -2181,9 +2210,15 @@ const statCard = (face, name, line, label) => `<div class="card st-card">${face}
 
 async function renderHistory() {
   const [{ winners }] = await Promise.all([api('GET', '/history'), loadIndex()]);
-  const counts = {};
-  winners.forEach((w) => String(w.winner || '').split('/').filter(Boolean).forEach((n) => (counts[n.replace('*', '')] = (counts[n.replace('*', '')] || 0) + 1)));
-  const ranked = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  // Majors are counted on their own, because that is the record the group actually argues about.
+  const tally = (rows) => {
+    const counts = {};
+    rows.forEach((w) => String(w.winner || '').split('/').filter(Boolean).forEach((n) => (counts[n.replace('*', '')] = (counts[n.replace('*', '')] || 0) + 1)));
+    return Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  };
+  const majorRows = winners.filter((w) => w.isMajor);
+  const otherRows = winners.filter((w) => !w.isMajor);
+  const ranked = tally(majorRows.length ? majorRows : winners);
   const rows = [...winners].reverse();
   const archived = index.drafts.filter((d) => d.status === 'final')
     .sort((a, b) => (b.year || 0) - (a.year || 0) || String(b.name).localeCompare(String(a.name)));
@@ -2195,12 +2230,14 @@ async function renderHistory() {
     const id = historyId(w.year, w.tournament);
     return byId.has(id) ? id : null;
   };
-  app.innerHTML = `<div class="hero"><div><h1>Past Winners</h1><div class="meta"><span class="pill">${winners.length} tournaments</span></div></div>${isAdmin() ? '<a class="btn sm" href="#/admin/winners">Edit</a>' : ''}</div>
-    <div class="wins" style="margin-bottom:18px">${ranked.map(([n, c]) => `<div class="card w"><b>${c}</b>${esc(n)}</div>`).join('')}</div>
+  app.innerHTML = `<div class="hero"><div><h1>Past Winners</h1><div class="meta"><span class="pill">${majorRows.length} ${majorRows.length === 1 ? 'major' : 'majors'}</span>${otherRows.length ? `<span class="pill">${otherRows.length} regular</span>` : ''}</div></div>${isAdmin() ? '<a class="btn sm" href="#/admin/winners">Edit</a>' : ''}</div>
+    ${majorRows.length ? '<h2 class="st-h" style="margin-top:0">Major wins</h2>' : ''}
+    <div class="wins" style="margin-bottom:${otherRows.length ? '14' : '18'}px">${ranked.map(([n, c]) => `<div class="card w"><b>${c}</b>${esc(n)}</div>`).join('')}</div>
+    ${otherRows.length ? `<p class="tiny muted" style="margin:0 0 18px">Regular events: ${tally(otherRows).map(([n, c]) => `${esc(n)} ${c}`).join(', ')}.</p>` : ''}
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Year</th><th>Tournament</th><th>Winner</th><th class="c">Draft pos</th><th>Runner-up</th><th class="c">Draft pos</th><th>Side bet</th></tr></thead><tbody>
-    ${rows.map((w) => { const link = histLink(w); return `<tr><td>${esc(w.year)}</td><td>${link ? `<a href="#/d/${esc(link)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`; }).join('')}
+    ${rows.map((w) => { const link = histLink(w); return `<tr><td>${esc(w.year)}</td><td>${link ? `<a href="#/d/${esc(link)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}${w.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`; }).join('')}
     </tbody></table></div></div>
-    ${archived.length ? `<h2 style="margin-top:24px">Every tournament</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a></td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
+    ${archived.length ? `<h2 style="margin-top:24px">Every tournament</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a>${d.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}</td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }
 
 // ---------- notifications and the account page ----------
@@ -2237,29 +2274,151 @@ const HOME_STEPS = `<details class="card disclose" id="installHelp">
 // phone: 320px, centre cropped, JPEG. A 4MB photo lands at around 25KB, which keeps the upload
 // quick on a bad signal and the storage honest.
 const AVATAR_PX = 320;
-function squarePhoto(file) {
+// Pick the picture, then place it. A face is rarely dead centre, so the crop is the person's to
+// make rather than something the app guesses at.
+function cropPhoto(file) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('No file chosen.'));
     if (!/^image\//.test(file.type)) return reject(new Error('That file is not an image.'));
     const img = new Image();
     const url = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const side = Math.min(img.naturalWidth, img.naturalHeight);
-      if (!side) return reject(new Error('That image could not be read.'));
-      const c = document.createElement('canvas');
-      c.width = AVATAR_PX;
-      c.height = AVATAR_PX;
-      const ctx = c.getContext('2d');
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, AVATAR_PX, AVATAR_PX);
-      let out = c.toDataURL('image/jpeg', 0.82);
-      if (out.length > 150 * 1024) out = c.toDataURL('image/jpeg', 0.65);
-      resolve(out);
-    };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be read.')); };
+    img.onload = () => {
+      if (!img.naturalWidth || !img.naturalHeight) { URL.revokeObjectURL(url); return reject(new Error('That image could not be read.')); }
+      openCropper(img, url, resolve, reject);
+    };
     img.src = url;
   });
+}
+
+function openCropper(img, url, resolve, reject) {
+  const d = $('#cropper');
+  d.innerHTML = `<div class="grabber"></div>
+    <div class="crop-head">
+      <div><h3>Profile picture</h3><p class="tiny muted">Drag to move. ${matchMedia('(pointer: coarse)').matches ? 'Pinch or slide' : 'Scroll or slide'} to zoom.</p></div>
+      <button class="crop-x" id="crX" aria-label="Close">&times;</button>
+    </div>
+    <div class="crop-stage" id="crStage">
+      <canvas id="crCanvas"></canvas>
+      <div class="crop-ring" aria-hidden="true"></div>
+    </div>
+    <div class="crop-zoom">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+      <input type="range" id="crZoom" min="1" max="${CROP_MAX_ZOOM}" step="0.01" value="1" aria-label="Zoom" />
+    </div>
+    <div class="crop-actions">
+      <button class="btn" id="crCancel">Cancel</button>
+      <button class="btn primary" id="crSave">Save</button>
+    </div>`;
+
+  const stage = $('#crStage');
+  const canvas = $('#crCanvas');
+  const ctx = canvas.getContext('2d');
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  let box = 0;
+  let view = { scale: 1, x: 0, y: 0 };
+  let done = false;
+
+  const paint = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = box * dpr;
+    canvas.height = box * dpr;
+    canvas.style.width = `${box}px`;
+    canvas.style.height = `${box}px`;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, box, box);
+    const { sx, sy, side } = cropRect(view, iw, ih, box);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, box, box);
+  };
+  const apply = (next) => {
+    view = cropClamp(next, iw, ih, box);
+    $('#crZoom').value = String(view.scale / cropFit(iw, ih, box));
+    paint();
+  };
+  const size = () => {
+    const was = box;
+    box = Math.round(Math.min(stage.clientWidth, stage.clientHeight));
+    if (!box) return;
+    // Keep where they were looking when the window changes shape.
+    view = was ? cropClamp({ ...view, scale: view.scale * (box / was), x: view.x * (box / was), y: view.y * (box / was) }, iw, ih, box) : cropStart(iw, ih, box);
+    apply(view);
+  };
+
+  // Dragging, and pinching with two fingers.
+  const pts = new Map();
+  let start = null;
+  const centre = () => {
+    const a = [...pts.values()];
+    return { x: a.reduce((s, p) => s + p.x, 0) / a.length, y: a.reduce((s, p) => s + p.y, 0) / a.length };
+  };
+  const spread = () => {
+    const [a, b] = [...pts.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  canvas.onpointerdown = (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    start = { view: { ...view }, c: centre(), d: pts.size > 1 ? spread() : 0 };
+  };
+  canvas.onpointermove = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    e.preventDefault();
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const c = centre();
+    if (pts.size > 1 && start.d) {
+      const k = spread() / start.d;
+      apply({ scale: start.view.scale * k, x: start.view.x * k + (c.x - start.c.x), y: start.view.y * k + (c.y - start.c.y) });
+    } else {
+      apply({ ...view, x: start.view.x + (c.x - start.c.x), y: start.view.y + (c.y - start.c.y) });
+    }
+  };
+  const lift = (e) => {
+    pts.delete(e.pointerId);
+    start = pts.size ? { view: { ...view }, c: centre(), d: pts.size > 1 ? spread() : 0 } : null;
+  };
+  canvas.onpointerup = lift;
+  canvas.onpointercancel = lift;
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    apply({ ...view, scale: view.scale * (e.deltaY < 0 ? 1.12 : 1 / 1.12) });
+  };
+  $('#crZoom').oninput = (e) => {
+    const fit = cropFit(iw, ih, box);
+    const k = (Number(e.target.value) * fit) / view.scale;
+    apply({ scale: view.scale * k, x: view.x * k, y: view.y * k });
+  };
+
+  const finish = (value, err) => {
+    if (done) return;
+    done = true;
+    window.removeEventListener('resize', size);
+    URL.revokeObjectURL(url);
+    d.close();
+    lockPage(false);
+    if (err) reject(err); else resolve(value);
+  };
+  $('#crCancel').onclick = () => finish(null);
+  $('#crX').onclick = () => finish(null);
+  d.oncancel = (e) => { e.preventDefault(); finish(null); };
+  $('#crSave').onclick = () => {
+    const out = document.createElement('canvas');
+    out.width = AVATAR_PX;
+    out.height = AVATAR_PX;
+    const c = out.getContext('2d');
+    c.imageSmoothingQuality = 'high';
+    const { sx, sy, side } = cropRect(view, iw, ih, box);
+    c.drawImage(img, sx, sy, side, side, 0, 0, AVATAR_PX, AVATAR_PX);
+    let data = out.toDataURL('image/jpeg', 0.82);
+    if (data.length > 150 * 1024) data = out.toDataURL('image/jpeg', 0.65);
+    finish(data);
+  };
+
+  d.showModal();
+  lockPage(true);
+  requestAnimationFrame(size);
+  window.addEventListener('resize', size);
 }
 
 // The photo card, used both on Account and by the admin on the People page. `save` takes a data
@@ -2289,9 +2448,11 @@ function photoCard(el, { name, avatar, save, note, title = 'Photo', extra = null
       e.target.value = '';
       if (!file) return;
       err('');
-      busy(true, 'Uploading...');
       try {
-        avatar = await save(await squarePhoto(file));
+        const picture = await cropPhoto(file);
+        if (!picture) return;                       // they backed out of the cropper
+        busy(true, 'Uploading...');
+        avatar = await save(picture);
         draw();
         toast('Photo saved.');
       } catch (ex) { busy(false); err(ex.message); }
@@ -2534,7 +2695,7 @@ async function renderAdminHome() {
   await loadIndex();
   app.innerHTML = `<div class="hero"><div><h1>Admin</h1></div><div class="row"><a class="btn" href="#/admin/usage">Usage</a><a class="btn" href="#/admin/winners">Edit past winners</a><a class="btn primary" href="#/admin/new">Create a new draft</a><button class="btn sm" id="logout">Log out</button></div></div>
     <div class="card"><div class="table-wrap"><table><thead><tr><th>Tournament</th><th>Status</th><th></th><th></th></tr></thead><tbody>
-    ${index.drafts.filter((d) => !d.historical).map((d) => `<tr><td><b>${esc(d.name)}</b>${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
+    ${index.drafts.filter((d) => !d.historical).map((d) => `<tr><td><b>${esc(d.name)}</b>${d.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
       <td class="num">${d.id === index.currentId ? '' : `<button class="btn sm" data-current="${esc(d.id)}">Show on home page</button>`}</td>
       <td class="num"><a class="btn sm primary" href="#/admin/${esc(d.id)}">Manage</a></td></tr>`).join('') || '<tr><td class="muted">No drafts yet.</td></tr>'}
     </tbody></table></div></div>
@@ -3004,9 +3165,13 @@ async function renderCreate() {
     <section class="card pad stack"><h2>Tournament</h2>
       <div class="grid-form">
         <label class="field">Year<input name="year" type="number" value="${year}" /></label>
-        <label class="field">Tournament<select name="major">${meta.majors.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+        <label class="field">Tournament<select name="major" id="majorSel">
+          <optgroup label="Majors">${meta.majors.filter((m) => MAJOR_TITLES.includes(m)).map((m) => `<option>${esc(m)}</option>`).join('')}</optgroup>
+          <optgroup label="Other events">${meta.majors.filter((m) => !MAJOR_TITLES.includes(m)).map((m) => `<option>${esc(m)}</option>`).join('')}</optgroup>
+        </select></label>
       </div>
       <label class="field">Display name (optional)<input name="name" placeholder="e.g. ${year} The Masters" /></label>
+      <label class="check"><input type="checkbox" name="isMajor" id="majorFlag" checked /><span>Counts as a major<i>Ticked for the four majors. Untick it for a one-off, and Stats will keep it out of the major records.</i></span></label>
       <label class="field">ESPN leaderboard link<input name="eventInput" placeholder="https://www.espn.com/golf/leaderboard/_/tournamentId/..." /></label>
       <div class="row"><button type="button" class="btn sm" id="testLink">Test link</button><span class="small muted" id="testOut"></span></div>
       <p class="tiny muted">Open the tournament on espn.com/golf/leaderboard, then copy the address from your browser. You can add this later.</p>
@@ -3064,6 +3229,10 @@ async function renderCreate() {
     $('#newMgr').value = '';
     await drawM();
   });
+  // The tick follows the tournament you pick, right up until you set it yourself.
+  let majorTouched = false;
+  $('#majorFlag').onchange = () => { majorTouched = true; };
+  $('#majorSel').onchange = (e) => { if (!majorTouched) $('#majorFlag').checked = MAJOR_TITLES.includes(e.target.value); };
   $('#testLink').onclick = () => guard(async () => {
     $('#testOut').textContent = 'Checking...';
     const r = await api('GET', `/admin/espn-test?event=${encodeURIComponent($('[name=eventInput]').value)}`).catch((e) => ({ error: e.message }));
@@ -3075,7 +3244,7 @@ async function renderCreate() {
     const f = e.target;
     guard(async () => {
       const d = await api('POST', '/admin/drafts', {
-        year: f.year.value, major: f.major.value, name: f.name.value || `${f.year.value} ${f.major.value}`, eventInput: f.eventInput.value,
+        year: f.year.value, major: f.major.value, isMajor: f.isMajor.checked, name: f.name.value || `${f.year.value} ${f.major.value}`, eventInput: f.eventInput.value,
         entryFee: f.entryFee.value, payouts: [0, 1, 2].map((i) => ({ place: f[`place${i}`].value, prize: f[`prize${i}`].value })),
         sideBet: { entry: f.sbEntry.value, payout: f.sbPayout.value },
         settings: { rounds: f.rounds.value, starters: f.starters.value, counting: f.counting.value, penalty: f.penalty.value, par: f.par.value, hasCut: f.hasCut.checked, cut: { top: f.cutTop.value, ties: f.cutTies.checked } },
@@ -3239,6 +3408,7 @@ async function renderManage(id) {
           <div class="grid-form"><label class="field">Name<input name="name" value="${esc(d.name)}" /></label><label class="field">Year<input name="year" type="number" value="${esc(d.year)}" /></label><label class="field">Entry fee<input name="entryFee" value="${esc(d.entryFee || '')}" /></label></div>
           ${(d.payouts || []).map((p, i) => `<div class="grid-form"><label class="field">Place<input name="place${i}" value="${esc(p.place)}" /></label><label class="field">Prize<input name="prize${i}" value="${esc(p.prize)}" /></label></div>`).join('')}
           <div class="grid-form"><label class="field">Side bet entry<input name="sbEntry" value="${esc(d.sideBet?.entry || '')}" /></label><label class="field">Side bet payout<input name="sbPayout" value="${esc(d.sideBet?.payout || '')}" /></label></div>
+          <label class="check"><input type="checkbox" name="isMajor" ${d.isMajor ? 'checked' : ''} /><span>Counts as a major<i>Stats open on the majors, and Past Winners counts them separately. The four majors are ticked for you; tick or untick this when a one-off should or should not count.</i></span></label>
           <button class="btn sm primary">Save details</button>
         </form>
       </section>
@@ -3450,7 +3620,7 @@ async function renderManage(id) {
       e.preventDefault();
       const f = e.target;
       act('settings', {
-        name: f.name.value, year: f.year.value, entryFee: f.entryFee.value,
+        name: f.name.value, year: f.year.value, entryFee: f.entryFee.value, isMajor: f.isMajor.checked,
         payouts: (d.payouts || []).map((_, i) => ({ place: f[`place${i}`].value, prize: f[`prize${i}`].value })),
         sideBet: { entry: f.sbEntry.value, payout: f.sbPayout.value },
       }, 'Details saved');

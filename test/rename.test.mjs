@@ -161,8 +161,8 @@ test('a finished tournament keeps its own standings, and those get the new name 
 
   // And the stats, which are built from those stored standings.
   const stats = (await call('GET', '/stats')).data;
-  assert.ok(stats.career.some((c) => c.name === 'Fresh'));
-  assert.ok(!stats.career.some((c) => c.name === 'Oldname'));
+  assert.ok(stats.all.career.some((c) => c.name === 'Fresh'));
+  assert.ok(!stats.all.career.some((c) => c.name === 'Oldname'));
   assert.equal(imported.imported.winner, 'Oldname', 'the import itself was recorded before the rename');
 });
 

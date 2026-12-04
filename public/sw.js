@@ -11,10 +11,10 @@
 
 // Matches APP_VERSION in app.js. Changing it on a deploy is what makes the app offer the
 // update, so it moves every time the shell does.
-const CACHE_VERSION = '2026.12.04.2';
+const CACHE_VERSION = '2026.12.04.4';
 const SHELL = `shell-${CACHE_VERSION}`;
 const DATA = `data-${CACHE_VERSION}`;
-const SHELL_FILES = ['/', '/index.html', '/app.js', '/styles.css', '/manifest.webmanifest', '/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
+const SHELL_FILES = ['/', '/index.html', '/app.js', '/crop.mjs', '/styles.css', '/manifest.webmanifest', '/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
 
 // Read-only API paths worth keeping a copy of. Anything else (picks, admin, PIN checks) is not.
 const CACHEABLE_API = /\/api\/(meta|drafts|history|draft\/[^/]+(\/(scores|cut|field|scorecard))?)(\?|$)/;
