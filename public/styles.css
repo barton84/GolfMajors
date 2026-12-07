@@ -1382,7 +1382,7 @@ td.wrap { white-space: normal; }
 .tb-rx { position: absolute; right: 4px; bottom: 3px; font-size: 11px; line-height: 1; background: var(--card); border-radius: 999px; padding: 2px 4px; box-shadow: 0 0 0 1px var(--line); display: inline-flex; gap: 2px; align-items: center; }
 .tb-rx b { font-size: 9px; font-weight: 700; color: var(--muted); margin-right: 1px; }
 .rx-sub { margin: -4px 0 12px; }
-.rx-row { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 12px; }
+.rx-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .rx-btn { flex: 1; font: inherit; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0 7px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); cursor: pointer; color: var(--ink); }
 .rx-btn .rx-e { font-size: 24px; line-height: 1.1; }
 .rx-btn .rx-c { font-size: 11px; font-weight: 700; color: var(--muted); min-height: 13px; }
@@ -1527,3 +1527,4 @@ a.st-who b { text-decoration: underline; text-decoration-style: dotted; text-dec
 .pf-rec.up { color: var(--good); }
 .pf-rec.down { color: var(--bad); }
 @media (max-width: 520px) { .prof-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .prof-tiles.sm { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tb-tile.took:has(.tb-rx) .tb-tee { padding-right: 40px; }

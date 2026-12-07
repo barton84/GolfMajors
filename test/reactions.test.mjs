@@ -37,7 +37,7 @@ test('reacting adds your name, and reacting again takes it off', async () => {
 
 test('a wrong PIN, an unknown emoji or a missing pick is refused', async () => {
   assert.equal((await call('POST', `/draft/${d.id}/react`, { managerId: mid('Cody'), pin: '9999', n: 1, emoji: '🔥' })).status, 403);
-  assert.equal((await call('POST', `/draft/${d.id}/react`, { managerId: mid('Cody'), pin: '2222', n: 1, emoji: '💩' })).status, 400);
+  assert.equal((await call('POST', `/draft/${d.id}/react`, { managerId: mid('Cody'), pin: '2222', n: 1, emoji: '🦄' })).status, 400);
   assert.equal((await call('POST', `/draft/${d.id}/react`, { managerId: mid('Cody'), pin: '2222', n: 7, emoji: '🔥' })).status, 404);
 });
 

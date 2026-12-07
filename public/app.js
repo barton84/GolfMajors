@@ -173,7 +173,22 @@ const initials = (name) => {
   if (!w.length) return '?';
   return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
 };
-const REACTIONS = ['🔥', '😂', '🤮', '🐐', '👀'];
+const REACTIONS = ['🔥', '😂', '🤮', '🐐', '👀', '💩', '👍', '👎', '💀', '🤡', '🤯', '👴', '💪', '🤬', '👬'];
+// Each manager's picker puts the reactions they use most first: what they have used on this
+// phone, plus what they have already put on this draft's board. Ties keep the standard order.
+const rxUsed = (name, emo) => {
+  if (!name) return;
+  const k = `rxUse:${personSlug(name)}`;
+  const counts = store.get(k, {}) || {};
+  counts[emo] = (counts[emo] || 0) + 1;
+  store.set(k, counts);
+};
+function rxOrder(draft, name) {
+  if (!name) return REACTIONS;
+  const counts = { ...(store.get(`rxUse:${personSlug(name)}`, {}) || {}) };
+  draft.picks.forEach((p) => Object.entries(p.rx || {}).forEach(([e, who]) => { if (who.includes(name)) counts[e] = (counts[e] || 0) + 0.5; }));
+  return [...REACTIONS].sort((a, b) => (counts[b] || 0) - (counts[a] || 0) || REACTIONS.indexOf(a) - REACTIONS.indexOf(b));
+}
 // The reactions on a pick, as the board shows them: the top two, with how many.
 function rxBadge(p) {
   const list = Object.entries(p.rx || {}).filter(([, n]) => n.length).sort((a, b) => b[1].length - a[1].length).slice(0, 2);
@@ -633,7 +648,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.07.9';
+const APP_VERSION = '2026.12.07.10';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -1133,6 +1148,7 @@ function renderDraftRoom(draft) {
   }
   function reactSheet(n) {
     const sh = $('#sheet');
+    let order = null;     // fixed while the sheet is open, so a tap never moves the buttons
     const draw = () => {
       const p = state.picks.find((x) => x.n === n);
       if (!p) { sh.close(); return; }
@@ -1142,7 +1158,7 @@ function renderDraftRoom(draft) {
       sh.innerHTML = `<div class="grabber"></div>
         <h4>${esc(p.name)}</h4><div class="rx-body">
         <div class="tiny muted rx-sub">Pick ${p.n}, round ${p.round}, by ${esc(mgrName(state, p.managerId))}</div>
-        <div class="rx-row">${REACTIONS.map((emo) => {
+        <div class="rx-row">${(order ||= rxOrder(state, myName)).map((emo) => {
           const names = rx[emo] || [];
           return `<button class="rx-btn ${myName && names.includes(myName) ? 'on' : ''}" data-emo="${emo}" ${who ? '' : 'disabled'}><span class="rx-e">${emo}</span><span class="rx-c">${names.length || ''}</span></button>`;
         }).join('')}</div>
@@ -1150,6 +1166,7 @@ function renderDraftRoom(draft) {
         <div class="sheet-foot">${who ? '' : '<button class="btn primary" data-act="signin">Sign in to react</button>'}<button class="btn" data-act="close">Close</button></div>`;
       $$('[data-emo]', sh).forEach((b) => (b.onclick = () => guard(async () => {
         b.disabled = true;
+        if (!b.classList.contains('on')) rxUsed(myName, b.dataset.emo);
         state = await api('POST', `/draft/${state.id}/react`, { managerId: who.managerId, pin: who.pin, n, emoji: b.dataset.emo });
         drawBoard();
         draw();
@@ -1513,7 +1530,7 @@ function renderDraftRoom(draft) {
           html += `<div class="tb-tile took ${mineCell ? 'mine' : ''}" style="--mgr:${bg}" data-n="${p.n}">
             <span class="tb-top"><span class="tb-first">${esc(first)}</span><span class="tb-pk">${pickNo}</span></span>
             <span class="tb-last">${esc(last)}</span>
-            ${g?.teeTime ? `<span class="tb-tee">${esc(fmtTee(g.teeTime))}</span>` : ''}${rxBadge(p)}</div>`;
+            ${g?.teeTime ? `<span class="tb-tee">${esc(rxBadge(p) ? fmtTee(g.teeTime).replace(/^\w+ /, '') : fmtTee(g.teeTime))}</span>` : ''}${rxBadge(p)}</div>`;
         } else if (now) {
           html += `<div class="tb-tile now"><span class="tb-top"><span></span><span class="tb-pk">${pickNo}</span></span><span class="tb-on">On the clock</span></div>`;
         } else {
