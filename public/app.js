@@ -140,13 +140,31 @@ const mgrDot = (draft, id) => `<i class="mdot" style="background:${mgrColor(draf
 // One manager's face, or their initials in their colour when they have not put a photo up.
 // The version in the URL changes with the photo, so the browser can cache it for good.
 const avatarUrl = (a) => (a ? `/api/avatar/${encodeURIComponent(a.slug)}?v=${a.v}` : null);
+// Every page draws itself from scratch, so each visit made brand new <img> tags. They were lazy
+// and decoded off to the side, which left the coloured circle showing for a frame or two before
+// the face popped back in, every single time. Once a photo has loaded, it is kept here, decoded
+// and held in memory, and later tags for it are drawn straight away.
+const facesReady = new Map();   // url -> the Image that keeps it decoded
+document.addEventListener('load', (e) => {
+  const img = e.target;
+  if (img.tagName !== 'IMG' || !img.closest('.face')) return;
+  const url = img.getAttribute('src');
+  if (!url || facesReady.has(url)) return;
+  const keep = new Image();
+  keep.src = url;
+  keep.decode?.().catch(() => {});
+  facesReady.set(url, keep);
+}, true);
+const faceImg = (url) => (facesReady.has(url)
+  ? `<img src="${esc(url)}" alt="" decoding="sync" />`
+  : `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" />`);
 function mgrFace(draft, id, cls = '') {
   const m = (draft.managers || []).find((x) => x.id === id);
   const [bg, fg] = mgrColor(draft, id);
   const name = m?.name || '';
   const url = avatarUrl(m?.avatar);
   return url
-    ? `<span class="face ${cls}" style="background:${bg}"><img src="${esc(url)}" alt="" loading="lazy" decoding="async" /></span>`
+    ? `<span class="face ${cls}" style="background:${bg}">${faceImg(url)}</span>`
     : `<span class="face ${cls}" style="background:${bg};color:${fg}">${esc(initials(name))}</span>`;
 }
 // Two letters, so Chase and Cody don't both come out as C.
@@ -163,12 +181,21 @@ const THEMES = [
   { key: 'golf', label: 'Golf', bar: '#0b5d2e' },
   { key: 'arena', label: 'Arena', bar: '#1b1040' },
   { key: 'midnight', label: 'Midnight', bar: '#000000' },
+  { key: 'emerald', label: 'Emerald', bar: '#0b2e23' },
 ];
 function applyTheme(t) {
   const pick = THEMES.find((x) => x.key === t) || THEMES[0];
   document.documentElement.dataset.theme = pick.key;
   store.set('theme', pick.key);
-  document.querySelector('meta[name=theme-color]').content = pick.bar;
+  syncBarColour();
+}
+// The browser's own bar colour (Android, older iPhones, the app switcher) follows the strip
+// behind the status bar, which follows the theme and whether you are in the draft room.
+function syncBarColour() {
+  const fill = document.getElementById('statusfill');
+  const c = fill && getComputedStyle(fill).backgroundColor;
+  const pick = THEMES.find((x) => x.key === document.documentElement.dataset.theme) || THEMES[0];
+  document.querySelector('meta[name=theme-color]').content = c && c !== 'rgba(0, 0, 0, 0)' ? c : pick.bar;
 }
 // The button on a wide screen steps through the themes in order.
 $('#themeToggle').onclick = () => {
@@ -318,6 +345,7 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   // The draft room is a page of its own: no top bar, no tab bar, nothing but the draft.
   document.body.classList.toggle('in-room', parts[0] === 'd' && parts[2] === 'room');
+  syncBarColour();
   window.scrollTo({ top: 0, behavior: 'instant' });
   startPending(parts);
   try {
@@ -445,18 +473,20 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.04.4';
+const APP_VERSION = '2026.12.07.2';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
 // iPhones keep fixed things pinned to the full page height, so an open keyboard sits on top of
 // the draft panel. Measure what the keyboard covers and let the panel rest above it. Android
 // shrinks the page itself, so this comes out as nothing there, which is correct.
+let kbNow = 0;   // px of the screen the on-screen keyboard is covering
 (() => {
   const vv = window.visualViewport;
   if (!vv) return;
   const sync = () => {
     const covered = Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop));
+    kbNow = covered;
     document.documentElement.style.setProperty('--kb', `${covered}px`);
   };
   vv.addEventListener('resize', sync);
@@ -464,69 +494,229 @@ const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
   sync();
 })();
 
-// The draft panel rests at one of three heights, and drags between them. Peek leaves the board
-// in full view; half is the normal working height; full is for scanning the field.
-const SHEET_STOPS = [0.18, 0.6, 0.94];
+// The draft panel rests at one of three heights. Peek leaves the whole board in view with just
+// the tabs and filters showing; middle leaves the first three rounds of the board above it; full
+// runs up to just under the On the clock banner. They are measured from the screen itself, in
+// pixels, so every phone gets the same three rests whatever its height. (They used to be fixed
+// fractions of the screen, and on a shorter phone the top one sat above the banner's limit, so
+// a drag could never reach it and the panel only ever settled in two places.)
+const STOP_COUNT = 3;
 let sheetAt = 1;
+let sheetDragging = false;
+let dsMax = 0;            // how tall the panel may get before it would cover the banner
 const sheetStop = () => sheetAt;
+function sheetStops() {
+  const room = innerHeight - kbNow;
+  const full = Math.max(200, Math.min(room - 10, dsMax || room * 0.94));
+  const head = ($('#dsHead')?.offsetHeight || 84) + ($('#dsFilters')?.offsetHeight || 52);
+  const peek = Math.min(full - 120, head + 52);
+  let mid = room * 0.6;
+  const board = $('#board');
+  const fourth = board && $$('.tb-rd', board)[3];
+  // Just short of round 4's top edge, measured as if the board were scrolled to the top, so
+  // the rest does not wander about as the board scrolls.
+  if (fourth && fourth.offsetHeight) mid = room - (board.getBoundingClientRect().top + fourth.offsetTop + 12);
+  mid = Math.max(peek + 60, Math.min(full - 60, mid));
+  return [peek, mid, full].map(Math.round);
+}
 function openSheet(i, animate = true) {
   const el = $('#dsheet');
   if (!el) return;
-  sheetAt = Math.max(0, Math.min(SHEET_STOPS.length - 1, i));
+  sheetAt = Math.max(0, Math.min(STOP_COUNT - 1, i));
   el.classList.toggle('no-anim', !animate);
   // On the root rather than the panel, so the board can pad itself by the same amount and
   // every round stays reachable however high the panel is resting.
-  document.documentElement.style.setProperty('--ds-h', `${Math.round(SHEET_STOPS[sheetAt] * 100)}svh`);
+  document.documentElement.style.setProperty('--ds-h', `${sheetStops()[sheetAt]}px`);
   el.dataset.stop = sheetAt;
   if (!animate) requestAnimationFrame(() => el.classList.remove('no-anim'));
 }
-// Dragging the handle moves the panel with your finger and then settles on the nearest stop.
+// Once the board and the banner have drawn, the rests can be measured properly.
+function refreshSheet() { if (!sheetDragging && $('#dsheet')) openSheet(sheetAt, false); }
+addEventListener('resize', refreshSheet);
+
+// Dragging moves the panel with your finger. On release it goes by how fast you were moving:
+// a quick flick carries it on to the next rest in that direction, a slow drag settles on the
+// nearest one, the way the app's other sheets feel.
 function makeSheetDraggable(el, grab) {
-  let startY = 0, startH = 0, dragging = false, moved = false, onTab = false;
-  const h = () => el.getBoundingClientRect().height;
-  // The pointer is captured the moment it lands on the bar. Waiting until it had moved meant a
-  // quick flick left the bar before the first move arrived, and the drag never started. A press
-  // that starts on a tab is left alone until it turns into a drag, so a tap is still a tap.
-  grab.addEventListener('pointerdown', (e) => {
-    dragging = true; moved = false; startY = e.clientY; startH = h();
-    onTab = !!e.target.closest('#viewSeg');
+  const FLICK = 0.3;   // px per ms
+  let startY = 0, startH = 0, samples = [];
+  const curH = () => el.getBoundingClientRect().height;
+  const begin = (y) => {
+    sheetDragging = true; startY = y; startH = curH();
+    samples = [[performance.now(), startH]];
     el.classList.add('dragging');
+  };
+  const move = (y) => {
+    const [peek, , full] = sheetStops();
+    let px = startH + (startY - y);
+    // Past either end it gives a little, like a rubber band, rather than stopping dead.
+    if (px > full) px = full + (px - full) * 0.25;
+    if (px < peek) px = peek - (peek - px) * 0.35;
+    document.documentElement.style.setProperty('--ds-h', `${Math.round(px)}px`);
+    const now = performance.now();
+    samples.push([now, px]);
+    while (samples.length > 2 && now - samples[0][0] > 100) samples.shift();
+  };
+  const finish = () => {
+    sheetDragging = false;
+    el.classList.remove('dragging');
+    const h = curH();
+    const now = performance.now();
+    const [t0, h0] = samples[0] || [now, h];
+    const [t1, h1] = samples[samples.length - 1] || [now, h];
+    // A finger that stopped before letting go is not a flick.
+    const v = now - t1 > 90 || t1 === t0 ? 0 : (h1 - h0) / (t1 - t0);
+    const st = sheetStops();
+    let best = 0;
+    if (v > FLICK) {
+      best = st.findIndex((s) => s > h + 8);
+      if (best < 0) best = st.length - 1;
+    } else if (v < -FLICK) {
+      for (let i = st.length - 1; i >= 0; i--) if (st[i] < h - 8) { best = i; break; }
+    } else {
+      const aim = h + v * 120;
+      st.forEach((s, i) => { if (Math.abs(s - aim) < Math.abs(st[best] - aim)) best = i; });
+    }
+    openSheet(best);
+  };
+  // A drag still ends in a click, which would fire whatever you let go over.
+  const swallowClick = () => {
+    const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+    el.addEventListener('click', swallow, true);
+    setTimeout(() => el.removeEventListener('click', swallow, true), 0);
+  };
+
+  // The bar and the tabs. The pointer is captured the moment it lands on the bar, so a quick
+  // flick that leaves the bar before the first move still drags. A press that starts on a tab
+  // is left alone until it turns into a drag, so a tap is still a tap.
+  let pressed = false, moved = false, onTab = false, downY = 0;
+  grab.addEventListener('pointerdown', (e) => {
+    if (e.button) return;
+    pressed = true; moved = false; downY = e.clientY;
+    onTab = !!e.target.closest('#viewSeg');
     if (!onTab) {
       try { grab.setPointerCapture(e.pointerId); } catch {}
       e.preventDefault();
     }
   });
   grab.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    const dy = startY - e.clientY;
-    if (Math.abs(dy) > 4 && !moved) {
+    if (!pressed) return;
+    if (!moved) {
+      if (Math.abs(e.clientY - downY) < 4) return;
       moved = true;
-      if (onTab && !grab.hasPointerCapture(e.pointerId)) { try { grab.setPointerCapture(e.pointerId); } catch {} }
+      if (!grab.hasPointerCapture(e.pointerId)) { try { grab.setPointerCapture(e.pointerId); } catch {} }
+      begin(downY);
     }
-    if (!moved) return;
-    const px = Math.max(90, Math.min(innerHeight * 0.94, startH + dy));
-    document.documentElement.style.setProperty('--ds-h', `${Math.round(px)}px`);
+    move(e.clientY);
+  });
+  const up = (e) => {
+    if (!pressed) return;
+    pressed = false;
+    if (grab.hasPointerCapture(e.pointerId)) grab.releasePointerCapture(e.pointerId);
+    // A press that went nowhere: on the bar that steps the height, on a tab it is just a tap.
+    if (!moved) { if (!onTab) openSheet(sheetAt === STOP_COUNT - 1 ? 0 : sheetAt + 1); return; }
+    if (onTab) swallowClick();
+    finish();
+  };
+  grab.addEventListener('pointerup', up);
+  grab.addEventListener('pointercancel', up);
+
+  // The rest of the panel, the filters and the list, can move it too. Pulling down on a list
+  // that is already at its top lowers the panel; pushing up while the panel is not at full
+  // raises it first, and only then does the list scroll. Touch events here rather than pointer
+  // ones, because only a touchmove can stop the list scrolling once the finger is down.
+  let tY = 0, tX = 0, mode = null;
+  el.addEventListener('touchstart', (e) => {
+    mode = null;
+    if (e.touches.length !== 1 || grab.contains(e.target)) { mode = 'off'; return; }
+    tY = e.touches[0].clientY; tX = e.touches[0].clientX;
+  }, { passive: true });
+  el.addEventListener('touchmove', (e) => {
+    if (mode === 'off') return;
+    const t = e.touches[0];
+    if (!mode) {
+      const dy = t.clientY - tY, dx = t.clientX - tX;
+      if (Math.abs(dy) < 4 && Math.abs(dx) < 4) return;
+      if (Math.abs(dx) > Math.abs(dy) || e.target.closest('input')) { mode = 'off'; return; }
+      const list = e.target.closest('.list');
+      const atTop = !list || list.scrollTop <= 0;
+      const atFull = sheetAt === STOP_COUNT - 1 && curH() >= sheetStops()[STOP_COUNT - 1] - 4;
+      if (!list || (dy > 0 && atTop) || (dy < 0 && !atFull)) { mode = 'sheet'; begin(tY); }
+      else { mode = 'off'; return; }
+    }
+    if (e.cancelable) e.preventDefault();
+    move(t.clientY);
+  }, { passive: false });
+  const tEnd = () => {
+    if (mode === 'sheet') { swallowClick(); finish(); }
+    mode = null;
+  };
+  el.addEventListener('touchend', tEnd);
+  el.addEventListener('touchcancel', tEnd);
+}
+
+// The draft board pans like a grid: a drag goes across or down, never on the diagonal. The
+// browser's own scrolling would follow the finger at any angle, so on a touch screen the board
+// is moved here instead. The first few pixels of a drag decide the direction and it stays on
+// that line until the finger lifts, then glides on and slows down the way native scrolling does.
+// Mouse and trackpad are left to the browser.
+function lockBoardAxis(box) {
+  if (!box) return;
+  const DECAY = 0.996;        // velocity kept per ms of glide
+  let id = null, axis = null, x0 = 0, y0 = 0, from = 0, samples = [], raf = 0;
+  const stopGlide = () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+  const pos = (e) => (axis === 'x' ? e.clientX : e.clientY);
+  box.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' || id !== null) return;
+    stopGlide();
+    id = e.pointerId; axis = null; x0 = e.clientX; y0 = e.clientY;
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    if (!axis) {
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      from = axis === 'x' ? box.scrollLeft : box.scrollTop;
+      x0 = e.clientX; y0 = e.clientY;
+      samples = [];
+      try { box.setPointerCapture(id); } catch {}
+    }
+    const d = pos(e) - (axis === 'x' ? x0 : y0);
+    if (axis === 'x') box.scrollLeft = from - d; else box.scrollTop = from - d;
+    samples.push([e.timeStamp, pos(e)]);
+    while (samples.length > 2 && e.timeStamp - samples[0][0] > 100) samples.shift();
   });
   const end = (e) => {
-    if (!dragging) return;
-    dragging = false;
-    el.classList.remove('dragging');
-    if (e && grab.hasPointerCapture(e.pointerId)) grab.releasePointerCapture(e.pointerId);
-    // A press that went nowhere: on the bar that cycles the height, on a tab it is just a tap.
-    if (!moved) { if (!onTab) openSheet(sheetAt === SHEET_STOPS.length - 1 ? 0 : sheetAt + 1); return; }
-    // A drag that started on a tab must not also switch tab when the finger lifts.
-    if (onTab) {
-      const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
-      grab.addEventListener('click', swallow, true);
-      setTimeout(() => grab.removeEventListener('click', swallow, true), 0);
-    }
-    const frac = h() / innerHeight;
-    let best = 0;
-    SHEET_STOPS.forEach((v, i) => { if (Math.abs(v - frac) < Math.abs(SHEET_STOPS[best] - frac)) best = i; });
-    openSheet(best);
+    if (e.pointerId !== id) return;
+    id = null;
+    if (!axis) return;
+    // Stop a tile from treating the end of a drag as a tap.
+    const swallow = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
+    box.addEventListener('click', swallow, true);
+    setTimeout(() => box.removeEventListener('click', swallow, true), 0);
+    if (e.type === 'pointercancel' || samples.length < 2) return;
+    const [t0, p0] = samples[0];
+    const [t1, p1] = samples[samples.length - 1];
+    if (e.timeStamp - t1 > 80 || t1 === t0) return;      // the finger stopped before it lifted
+    let v = -(p1 - p0) / (t1 - t0);                        // px per ms, in scroll direction
+    const which = axis;
+    let last = performance.now();
+    let at = which === 'x' ? box.scrollLeft : box.scrollTop;   // kept as a fraction, not rounded
+    const step = (now) => {
+      const dt = Math.min(32, now - last); last = now;
+      at += v * dt;
+      if (which === 'x') box.scrollLeft = at; else box.scrollTop = at;
+      const got = which === 'x' ? box.scrollLeft : box.scrollTop;
+      v *= Math.pow(DECAY, dt);
+      // Ran into an edge, or slowed to nothing.
+      if (Math.abs(v) < 0.02 || Math.abs(got - at) > 1.5) { raf = 0; return; }
+      raf = requestAnimationFrame(step);
+    };
+    if (Math.abs(v) > 0.1) raf = requestAnimationFrame(step);
   };
-  grab.addEventListener('pointerup', end);
-  grab.addEventListener('pointercancel', end);
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', end);
 }
 
 // Buttons sitting on the coloured clock banner, which needs its own contrast.
@@ -679,6 +869,7 @@ function renderDraftRoom(draft) {
   let view = 'all';
   let filter = 'avail';           // avail | all | gone
   let followed = '';              // the cell the board last scrolled itself to
+  let boardHtml = '';             // what the board last drew, so an unchanged poll is a no-op
   const adminLists = {}; // managerId -> { pick, keys } for picking on someone's behalf
   app.innerHTML = `
     <div class="room">
@@ -720,6 +911,7 @@ function renderDraftRoom(draft) {
   // The bar and the Players/Queue/Team row are both drag surfaces, so there is a wide strip to
   // pull on. A tap on a tab still just changes tab.
   makeSheetDraggable($('#dsheet'), $('#dsHead'));
+  lockBoardAxis($('#board'));
   $('#search').oninput = (e) => { search = e.target.value.toLowerCase(); drawPlayers(); };
   $('#searchBtn').onclick = () => {
     const box = $('#search');
@@ -732,8 +924,8 @@ function renderDraftRoom(draft) {
   };
   // However the box gets focus, the panel goes to the top first.
   $('#search').addEventListener('focus', () => {
-    if (sheetStop() === SHEET_STOPS.length - 1) return;
-    openSheet(SHEET_STOPS.length - 1, false);
+    if (sheetStop() === STOP_COUNT - 1) return;
+    openSheet(STOP_COUNT - 1, false);
     void $('#dsheet').offsetHeight;
   });
   $$('#viewSeg button').forEach((b) => (b.onclick = () => {
@@ -886,7 +1078,10 @@ function renderDraftRoom(draft) {
     // However high the panel is pulled, it stops short of the banner: who is on the clock is
     // the one thing in the room that should never be covered up.
     const box = el.getBoundingClientRect();
-    if (box.height) document.documentElement.style.setProperty('--ds-max', `${Math.max(220, Math.round(innerHeight - box.bottom - 8))}px`);
+    if (box.height) {
+      dsMax = Math.max(220, Math.round(innerHeight - box.bottom - 8));
+      document.documentElement.style.setProperty('--ds-max', `${dsMax}px`);
+    }
   }
   function drawPlayers() {
     const list = $('#plist');
@@ -1047,11 +1242,17 @@ function renderDraftRoom(draft) {
   function drawBoard() {
     const el = $('#board');
     if (el) {
-      const keepLeft = el.scrollLeft;
-      const keepTop = el.scrollTop;
-      el.innerHTML = tileBoard();
-      el.scrollLeft = keepLeft;
-      el.scrollTop = keepTop;
+      // Only touch the page when the board actually changed. Redrawing it on every poll threw
+      // away the photos in the manager row and made them blink back in.
+      const html = tileBoard();
+      if (html !== boardHtml) {
+        boardHtml = html;
+        const keepLeft = el.scrollLeft;
+        const keepTop = el.scrollTop;
+        el.innerHTML = html;
+        el.scrollLeft = keepLeft;
+        el.scrollTop = keepTop;
+      }
     }
     const liveDraft = state.status === 'setup' || state.status === 'drafting';
     // Follow the clock, but only when it moves. Between picks the board stays where you put it.
@@ -1071,7 +1272,7 @@ function renderDraftRoom(draft) {
     box.scrollLeft = Math.max(0, cur.offsetLeft - (box.clientWidth - cur.offsetWidth) / 2);
     box.scrollTop = Math.max(0, cur.offsetTop - (tall - cur.offsetHeight) / 2);
   }
-  function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); loadWatch(); }
+  function drawAll() { if (!$('#plist')) return; drawWho(); drawClock(); drawPlayers(); drawBoard(); refreshSheet(); loadWatch(); }
 
   // On a phone the three admin buttons took half the banner, so they live behind the gear.
   function adminMenu() {
@@ -1240,10 +1441,131 @@ function golferRow(g, extraCls = '') {
     <td class="num"><b>${g.strokes || '-'}</b></td></tr>`;
 }
 
+// ---------- live score animations ----------
+// When a poll brings in new scores, the standings animate in place instead of just redrawing:
+// the team's number rolls to its new value with a +1 / -1 badge above it, and a team that
+// passes someone lifts out of the table and slides up into its new spot. Golf scores, so a
+// lower number is better: a minus badge is good news (green), a plus badge is bad (red).
+const calmMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Rolls a score cell from one to-par value to another, one stroke at a time, and pops the
+// net change above it. A birdie rolls the new number up from below, a bogey drops it from above.
+// Returns how long the roll takes, so a reorder can wait for it.
+function bumpScore(cell, from, to) {
+  const delta = to - from;
+  if (!cell || !delta) return 0;
+  const good = delta < 0;
+  const wrap = document.createElement('span');
+  wrap.className = 'bump';
+  const roll = document.createElement('span');
+  roll.className = 'roll';
+  const face = (n) => { const f = document.createElement('span'); f.className = parCls(n); f.textContent = fmtPar(n); return f; };
+  let cur = face(from);
+  roll.append(cur);
+  const badge = document.createElement('span');
+  badge.className = `delta ${good ? 'good' : 'bad'}`;
+  badge.textContent = delta > 0 ? `+${delta}` : String(delta);
+  wrap.append(roll, badge);
+  const keep = cell.className;
+  cell.className = keep.replace(/\bunder\b/g, '');
+  cell.replaceChildren(wrap);
+  // Step through each stroke, but never more than four steps, so a big swing still lands quickly.
+  const steps = Math.min(Math.abs(delta), 4);
+  const each = Math.round(620 / steps);
+  const dir = good ? 1 : -1;
+  // Every face is laid out now and given a delay, rather than timers, so the whole thing runs
+  // on the animation clock and stays in step with the badge.
+  const opts = (i) => ({ duration: each * 0.92, delay: 200 + (i - 1) * each, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'both' });
+  for (let i = 1; i <= steps; i++) {
+    const n = i === steps ? to : from + Math.sign(delta) * i;
+    const next = face(n);
+    roll.append(next);
+    const prev = cur;
+    cur = next;
+    prev.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${-dir * 90}%)`, opacity: 0 }], opts(i));
+    next.animate([{ transform: `translateY(${dir * 90}%)`, opacity: 0 }, { transform: 'translateY(0)', opacity: 1 }], opts(i));
+  }
+  badge.animate([
+    { opacity: 0, transform: 'translateY(6px) scale(.4)' },
+    { opacity: 1, transform: 'translateY(-2px) scale(1.2)', offset: 0.08 },
+    { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.14 },
+    { opacity: 1, transform: 'translateY(0) scale(1)', offset: 0.85 },
+    { opacity: 0, transform: 'translateY(-8px) scale(.9)' },
+  ], { duration: 3200, easing: 'ease-out', fill: 'both' }).onfinish = () => {
+    // Back to the plain cell, exactly as the page drew it.
+    if (!cell.isConnected) return;
+    cell.className = keep;
+    cell.textContent = fmtPar(to);
+  };
+  return 200 + steps * each;
+}
+
+// prev: what the last poll showed, by manager id, with each row's position in the table.
+async function animateStandings(prev, teams) {
+  if (calmMotion()) return;
+  const rows = $$('#lb table.standings:not(.sb) tbody tr[data-m]');
+  if (!rows.length) return;
+  const byId = new Map(teams.map((t) => [t.managerId, t]));
+  const moves = [];
+  let rolled = 0;
+  for (const row of rows) {
+    const t = byId.get(row.dataset.m);
+    const p = prev.get(row.dataset.m);
+    if (!t || !p) continue;
+    if (typeof p.toPar === 'number' && typeof t.toPar === 'number' && p.toPar !== t.toPar) {
+      rolled = Math.max(rolled, bumpScore(row.querySelector('td.score'), p.toPar, t.toPar));
+    }
+    const dy = p.top - row.offsetTop;
+    if (Math.abs(dy) > 1) moves.push({ row, t, p, dy, up: dy > 0 && t.rank < p.rank });
+  }
+  if (!moves.length) return;
+  // Hold every row that is about to move where it used to be, still showing its old rank,
+  // while the score change plays. Then they all slide to their new places together.
+  const card = rows[0].closest('.card');
+  card?.classList.add('reshuffle');
+  for (const m of moves) {
+    m.rankCell = m.row.querySelector('td.rank');
+    m.rankCell.textContent = m.p.rank;
+    m.row.classList.toggle('first', m.p.rank === 1);
+    m.row.style.transform = `translateY(${m.dy}px)`;
+  }
+  // Waits on the animation clock too (an empty animation is a timer), for the same reason.
+  if (rolled) await rows[0].animate([], { duration: rolled + 450 }).finished.catch(() => {});
+  const lift = 280;
+  const travel = 780;
+  const settle = 320;
+  const total = lift + travel + settle;
+  const anims = moves.map((m) => {
+    m.rankCell.textContent = m.t.rank;
+    m.row.classList.toggle('first', m.t.rank === 1);
+    m.row.style.transform = '';
+    if (m.up) m.row.classList.add('climb');
+    const from = `translateY(${m.dy}px)`;
+    if (!m.up) {
+      return m.row.animate([
+        { transform: from },
+        { transform: from, offset: lift / total },
+        { transform: 'translateY(0)', offset: (lift + travel) / total, easing: 'ease-in-out' },
+        { transform: 'translateY(0)' },
+      ], { duration: total });
+    }
+    return m.row.animate([
+      { transform: `${from} scale(1)` },
+      { transform: `${from} scale(1.08)`, offset: lift / total, easing: 'cubic-bezier(.45,0,.2,1)' },
+      { transform: 'translateY(0) scale(1.08)', offset: (lift + travel) / total, easing: 'ease-out' },
+      { transform: 'translateY(0) scale(1)' },
+    ], { duration: total, easing: 'ease-out' });
+  });
+  await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+  moves.forEach((m) => m.row.classList.remove('climb'));
+  card?.classList.remove('reshuffle');
+}
+
 function renderLeaderboard(draft) {
   app.innerHTML = `<div class="hero"><div><h1>${esc(draft.name)}</h1><div class="meta" id="lbMeta"></div></div>
     <div class="row">${isAdmin() && draft.status !== 'final' ? '<button class="btn sm" id="refresh">Refresh</button>' : ''}</div></div>
     <div id="lbErr"></div><div id="lb">${skeleton(7)}</div>`;
+  let shown = null;   // the standings the last live poll drew, so the next one can animate the change
   const draw = async (force, pre) => {
     if (!$('#lb')) return;
     const [lb, cut] = pre || await Promise.all([
@@ -1272,7 +1594,7 @@ function renderLeaderboard(draft) {
     };
     const standings = `<div class="card"><div class="table-wrap"><table class="standings ${wp ? 'has-wp' : ''}">
       <thead><tr><th>Pos</th><th>Manager</th><th class="num">To par</th>${wp ? `<th class="num">Win chance</th><th class="num hide-sm">Top ${wp.paid}</th>` : ''}<th class="num ${wp ? 'hide-sm' : ''}">Strokes</th><th class="num hide-sm">Pick</th></tr></thead><tbody>
-      ${lb.teams.map((t) => `<tr class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrFace(draft, t.managerId, 'xs')}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
+      ${lb.teams.map((t) => `<tr data-m="${esc(t.managerId)}" class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrFace(draft, t.managerId, 'xs')}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
         <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num strokes ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
       </tbody></table></div>
 </div>
@@ -1328,6 +1650,14 @@ function renderLeaderboard(draft) {
         <path d="M14.1 20.9a9.4 9.4 0 0 1-10.8-5.6"/><path d="M11.4 22.6l3.3-1.8-2.2-3"/></svg>
       <span>Rotate your phone for round scores</span>
       <button type="button" aria-label="Got it">&times;</button></div>`;
+    // Where each team sat before this redraw, so the change can animate in place. Only between
+    // two live polls: a cached copy from an earlier visit could be hours old.
+    const prev = shown && !pre && !lb.final ? new Map(lb.teams.map((t) => {
+      const p = shown.get(t.managerId);
+      const row = document.querySelector(`#lb table.standings:not(.sb) tr[data-m="${CSS.escape(t.managerId)}"]`);
+      return [t.managerId, p && row ? { ...p, top: row.offsetTop } : null];
+    })) : null;
+    if (!pre) shown = new Map(lb.teams.map((t) => [t.managerId, { toPar: t.toPar, rank: t.rank }]));
     $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}${tip}<div class="teams">${cards}${legend}</div></div>`;
     if ($('#rotTip')) {
       const done = () => { store.set('rotTip', 'done'); $('#rotTip')?.remove(); };
@@ -1337,6 +1667,7 @@ function renderLeaderboard(draft) {
       if (land.matches) done();
       else land.addEventListener('change', (e) => e.matches && done(), { once: true });
     }
+    if (prev) animateStandings(prev, lb.teams).catch(() => {});
     if ($('#sbCard')) $('#sbCard').ontoggle = () => store.set('sbOpen', $('#sbCard').open);
     $$('#lb .tb-chip').forEach((b) => (b.onclick = () => showTiebreak(lb, b.dataset.tb)));
     $$('#lb .g-link').forEach((b) => (b.onclick = () => {
@@ -1984,7 +2315,7 @@ async function renderStats() {
   const face = (key, name, cls = 'sm') => {
     const a = avatars.get(key);
     return a
-      ? `<span class="face ${cls}"><img src="${esc(avatarUrl(a))}" alt="" loading="lazy" /></span>`
+      ? `<span class="face ${cls}">${faceImg(avatarUrl(a))}</span>`
       : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
   };
 
@@ -2427,7 +2758,7 @@ function photoCard(el, { name, avatar, save, note, title = 'Photo', extra = null
   const draw = () => {
     const url = avatarUrl(avatar);
     el.innerHTML = `<div class="pad photo-row">
-      <span class="face xl" style="background:var(--bg-2);color:var(--muted)">${url ? `<img src="${esc(url)}" alt="" />` : esc(initials(name))}</span>
+      <span class="face xl" style="background:var(--bg-2);color:var(--muted)">${url ? faceImg(url) : esc(initials(name))}</span>
       <div class="photo-txt">
         <b>${esc(title)}</b>
         <div class="tiny muted">${note}</div>
@@ -2782,7 +3113,7 @@ async function drawPeople() {
   const status = (p) => (p.locked ? '<span class="pill bad">Locked</span>' : p.failed ? `<span class="pill">${p.failed} wrong ${p.failed === 1 ? 'try' : 'tries'}</span>` : '');
   const sub = (p) => [`${p.tournaments.length} ${p.tournaments.length === 1 ? 'tournament' : 'tournaments'}`, p.hasPin ? 'PIN set' : 'no PIN', p.setBy === 'manager' && p.updatedAt ? `changed own PIN ${ago(p.updatedAt)}` : ''].filter(Boolean).join(' · ');
   const face = (p) => (p.avatar
-    ? `<span class="face md"><img src="${esc(avatarUrl(p.avatar))}" alt="" /></span>`
+    ? `<span class="face md">${faceImg(avatarUrl(p.avatar))}</span>`
     : `<span class="face md" style="background:var(--bg-2);color:var(--muted)">${esc(initials(p.name))}</span>`);
   $('#peopleBody').outerHTML = `<div id="peopleBody"><div class="people-list">
     ${people.map((p) => `<div class="person ${p.locked ? 'locked' : ''}">
@@ -3136,7 +3467,7 @@ function rosterRows(people, playing) {
   return `<div class="roster">${people.map((p) => {
     const on = playing.has(p.key);
     const face = p.avatar
-      ? `<span class="face sm"><img src="${esc(avatarUrl(p.avatar))}" alt="" /></span>`
+      ? `<span class="face sm">${faceImg(avatarUrl(p.avatar))}</span>`
       : `<span class="face sm" style="background:var(--bg-2);color:var(--muted)">${esc(initials(p.name))}</span>`;
     return `<label class="rrow ${on ? 'on' : ''}" data-key="${esc(p.key)}">
       <input type="checkbox" ${on ? 'checked' : ''} data-play="${esc(p.key)}" />
