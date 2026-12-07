@@ -143,3 +143,17 @@ test('changing which tournament it is resets the default', async () => {
   const pinned = (await call('POST', `/admin/draft/${d.id}/settings`, { major: 'Other', isMajor: true }, true)).data;
   assert.equal(pinned.isMajor, true);
 });
+
+test('index entries saved before the flag existed still read as majors', async () => {
+  // Live data from before 2026.12.04.4 has index entries with no isMajor at all. Reading that as
+  // false tagged every imported major as Regular on Past Winners.
+  const { getStore } = await import('../lib/store.mjs');
+  const store = await getStore();
+  const { data: idx } = await store.get('index');
+  await store.set('index', { ...idx, drafts: idx.drafts.map(({ isMajor, ...e }) => e) });
+  const { winners } = (await call('GET', '/history')).data;
+  assert.equal(winners.find((w) => w.year === 2021).isMajor, true, 'a Masters with no flag is a major');
+  assert.equal(winners.find((w) => w.year === 2024).isMajor, false, 'a Players with no flag is not');
+  const listed = (await call('GET', '/drafts')).data.drafts;
+  assert.equal(listed.find((d) => d.id === 'hist-2021-the-masters').isMajor, true, 'the list fills it in too');
+});
