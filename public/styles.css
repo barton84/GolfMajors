@@ -585,10 +585,10 @@ input[type=checkbox] { accent-color: var(--brand); width: 16px; height: 16px; }
 .check span { font-size: 14px; font-weight: 600; }
 .check i { display: block; font-style: normal; font-weight: 400; font-size: 12.5px; color: var(--muted); margin-top: 3px; }
 .field input[type=checkbox], .row > label > input[type=checkbox] { margin-right: 2px; }
-.switchrow input[type=checkbox] { flex: none; appearance: none; margin: 2px 0 0; width: 46px; height: 28px; border-radius: 999px; background: var(--line); border: none; position: relative; transition: background .2s ease; cursor: pointer; }
-.switchrow input[type=checkbox]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s ease; }
-.switchrow input[type=checkbox]:checked { background: var(--accent); }
-.switchrow input[type=checkbox]:checked::after { transform: translateX(18px); }
+.switchrow input[type=checkbox], .fee-row input[type=checkbox] { flex: none; appearance: none; margin: 2px 0 0; width: 46px; height: 28px; border-radius: 999px; background: var(--line); border: none; position: relative; transition: background .2s ease; cursor: pointer; }
+.switchrow input[type=checkbox]::after, .fee-row input[type=checkbox]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s ease; }
+.switchrow input[type=checkbox]:checked, .fee-row input[type=checkbox]:checked { background: var(--accent); }
+.switchrow input[type=checkbox]:checked::after, .fee-row input[type=checkbox]:checked::after { transform: translateX(18px); }
 .switchrow input[type=checkbox]:disabled { opacity: .45; cursor: default; }
 .switchrow:has(input:disabled) { cursor: default; }
 .watch-row .wrank { width: 2ch; text-align: right; font-weight: 700; color: var(--muted); font-size: 13px; flex: none; }
@@ -1346,3 +1346,184 @@ body.in-room .updbar { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 :root[data-theme='clubhouse'] .star.on { color: #b38600; }
 :root[data-theme='clubhouse'] .sheet::backdrop,
 :root[data-theme='clubhouse'] dialog::backdrop { background: rgba(10, 40, 25, 0.42); }
+
+/* Phones: the standings and Who owns what tables have to fit without a sideways scroll. */
+.lbl-sm { display: none; }
+@media (max-width: 430px) {
+  .lbl-lg { display: none; }
+  .lbl-sm { display: inline; }
+  .standings th, .standings td { padding-left: 7px; padding-right: 7px; }
+  .wp { gap: 5px; }
+  .wp .probbar { width: 26px; }
+  .st-table.own th { white-space: normal; font-size: 10.5px; letter-spacing: .03em; line-height: 1.2; vertical-align: bottom; }
+  .st-table.own th, .st-table.own td { padding-left: 5px; padding-right: 5px; }
+  .st-table.own th:first-child, .st-table.own td:first-child { padding-left: 12px; }
+}
+
+.show-ph { display: none; }
+td.wrap { white-space: normal; }
+.btnrow { display: inline-flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .hide-ph { display: none; }
+  .show-ph { display: block; margin-top: 2px; white-space: normal; }
+  .btnrow { flex-direction: column; align-items: flex-end; }
+  .hist td { vertical-align: top; padding-top: 12px; padding-bottom: 12px; }
+  .hist th, .hist td { padding-left: 8px; padding-right: 8px; }
+  .hist .show-ph .nw { white-space: nowrap; display: inline-block; }
+  .hist td:nth-child(3) { white-space: normal; }
+}
+@media (max-width: 380px) {
+  .wp .probbar { display: none; }
+  .standings th, .standings td { padding-left: 6px; padding-right: 6px; }
+}
+
+/* Reactions on picks */
+.tb-tile.took { position: relative; cursor: pointer; }
+.tb-rx { position: absolute; right: 4px; bottom: 3px; font-size: 11px; line-height: 1; background: var(--card); border-radius: 999px; padding: 2px 4px; box-shadow: 0 0 0 1px var(--line); display: inline-flex; gap: 2px; align-items: center; }
+.tb-rx b { font-size: 9px; font-weight: 700; color: var(--muted); margin-right: 1px; }
+.rx-sub { margin: -4px 0 12px; }
+.rx-row { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 12px; }
+.rx-btn { flex: 1; font: inherit; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 0 7px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); cursor: pointer; color: var(--ink); }
+.rx-btn .rx-e { font-size: 24px; line-height: 1.1; }
+.rx-btn .rx-c { font-size: 11px; font-weight: 700; color: var(--muted); min-height: 13px; }
+.rx-btn.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--card)); }
+.rx-btn:disabled { opacity: .55; cursor: default; }
+.rx-who { min-height: 16px; line-height: 1.5; }
+.rx-body { padding: 0 20px; }
+
+/* Draft recap */
+.recap-hi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.recap-hi > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
+.recap-hi b { font-family: var(--head-font); font-size: 1.05rem; line-height: 1.2; }
+.recap-hi .small { color: var(--muted); line-height: 1.35; }
+.recap-list { list-style: none; margin: 0; padding: 0; }
+.recap-list li { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.recap-list li:last-child { border-bottom: 0; }
+.recap-list li.me .recap-txt b { color: var(--brand-2); }
+.recap-g { flex: none; width: 34px; text-align: center; font-family: var(--head-font); font-weight: 700; font-size: 1.05rem; color: var(--brand-2); }
+.recap-txt { display: flex; flex-direction: column; min-width: 0; }
+.recap-txt .tiny { line-height: 1.35; }
+@media (max-width: 400px) { .recap-hi { grid-template-columns: 1fr; } }
+
+/* Champion banner on a finished tournament */
+.champ { display: flex; align-items: center; gap: 16px; padding: 18px; position: relative; border: 1.5px solid var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--card) 65%); }
+.champ-face { position: relative; flex: none; }
+.champ .face.xl { --face: 74px; }
+.champ-cup { position: absolute; right: -6px; bottom: -4px; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; box-shadow: 0 0 0 3px var(--card); }
+.champ-cup svg { width: 18px; height: 18px; }
+.champ-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.champ-k { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.champ-nm { font-family: var(--head-font); font-size: 1.7rem; font-weight: 700; line-height: 1.1; }
+.ic-share { width: 15px; height: 15px; margin-right: 5px; vertical-align: -2px; }
+@media (max-width: 520px) { .champ { padding: 16px 14px; gap: 13px; } .champ-nm { font-size: 1.45rem; } .champ .face.xl { --face: 62px; } }
+.chase-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; }
+.chase-row + .chase-row { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+.chase-row .btn { flex: none; }
+
+/* Recent form under each golfer in the Players list */
+.ds-form { display: flex; gap: 3px; align-items: center; }
+.ds-form:empty { display: none; }
+.ds-form .fm-l { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); margin-right: 3px; }
+.ds-form .fm { min-width: 24px; padding: 1px 4px; border-radius: 5px; font-size: 10.5px; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; background: var(--bg-2); color: var(--muted); }
+.ds-form .fm.win { background: var(--accent); color: #fff; }
+.ds-form .fm.t10 { background: color-mix(in srgb, var(--good) 22%, var(--card)); color: var(--good); }
+.ds-form .fm.t25 { background: color-mix(in srgb, var(--good) 9%, var(--card)); color: var(--ink); }
+.ds-form .fm.mc { background: color-mix(in srgb, var(--bad) 12%, var(--card)); color: var(--bad); }
+.ds-form .fm-none { font-size: 11px; color: var(--muted); }
+
+/* Sign in: tap your own photo */
+.who-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.who-tile { font: inherit; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 4px 8px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; font-size: 13px; font-weight: 600; min-width: 0; }
+.who-tile span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who-tile.on { border-color: var(--brand-2); background: color-mix(in srgb, var(--brand-2) 10%, var(--card)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-2) 25%, transparent); }
+
+/* Entry fees (admin) */
+.fee-sum { display: flex; flex-wrap: wrap; gap: 10px; }
+.fee-sum > div { flex: 1 1 110px; display: flex; flex-direction: column; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); }
+.fee-sum b { font-family: var(--head-font); font-size: 1.25rem; }
+.fee-sum span { font-size: 12px; color: var(--muted); }
+.fee-sum .fee-pays { flex-basis: 100%; flex-direction: row; flex-wrap: wrap; gap: 4px 14px; background: none; padding: 0 2px; }
+.fee-sum .fee-pays span { font-size: 13px; color: var(--muted); }
+.fee-sum .fee-pays b { font-family: inherit; font-size: 13px; color: var(--ink); }
+.fee-list { display: flex; flex-direction: column; }
+.fee-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.fee-row:first-child { border-top: 0; }
+.fee-nm { flex: 1; display: flex; flex-direction: column; font-weight: 600; }
+.prize { font-size: 11px; font-weight: 700; color: var(--good); background: color-mix(in srgb, var(--good) 12%, var(--card)); border-radius: 999px; padding: 1px 7px; margin-left: 4px; vertical-align: middle; }
+
+/* Admin > Managers and PINs: photo, then name and details beside it, buttons underneath. */
+.person { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 9px; align-items: center; justify-content: stretch; }
+.person .pinfo b { font-size: 15px; }
+.person .pact { grid-column: 2; }
+@media (min-width: 760px) {
+  .person { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .person .pact { grid-column: 3; justify-content: flex-end; }
+}
+
+/* Phones: a long golfer name wraps onto a second line rather than losing its last letters. */
+@media (max-width: 640px) {
+  .team table td.g { white-space: normal; max-width: none; width: 100%; line-height: 1.25; overflow: visible; }
+  .team table td.g .g-link { white-space: normal; text-align: left; }
+}
+
+/* Cut page: each manager's golfers, safest first */
+.cutmgrs { border-top: 1px solid var(--line); }
+.cutmgr { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.cutmgr:last-child { border-bottom: 0; }
+.cutmgr.mine { background: var(--row-hi); }
+.cutmgr-h { display: flex; align-items: center; gap: 8px; }
+.cutmgr-h > b { font-size: 15px; }
+.cutmgr-n { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cutmgr-n b { font-family: var(--head-font); font-size: 1.15rem; }
+
+a.plain { color: inherit; text-decoration: none; }
+a.st-who { color: inherit; text-decoration: none; }
+a.st-who b { text-decoration: underline; text-decoration-style: dotted; text-decoration-color: var(--line); text-underline-offset: 3px; }
+
+/* Home page between majors */
+.home-k { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); }
+.home-next { padding: 20px 18px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; background: linear-gradient(160deg, color-mix(in srgb, var(--brand) 12%, var(--card)), var(--card) 70%); }
+.home-next h1 { margin: 0; font-size: 2rem; }
+.home-count { display: flex; align-items: baseline; gap: 8px; margin: 6px 0 2px; }
+.home-count b { font-family: var(--head-font); font-size: 3.2rem; line-height: 1; color: var(--brand-2); }
+.home-count span { font-weight: 600; color: var(--muted); }
+.home-def { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 6px; }
+.race { list-style: none; margin: 6px 0 0; padding: 0 0 6px; }
+.race li { display: grid; grid-template-columns: 22px minmax(0, 1fr) 70px 54px; align-items: center; gap: 8px; padding: 8px 16px; border-top: 1px solid var(--line); }
+.race-n { font-family: var(--head-font); font-weight: 700; color: var(--muted); }
+.race-who { display: flex; align-items: center; gap: 8px; color: inherit; text-decoration: none; min-width: 0; }
+.race-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.race-bar { height: 6px; border-radius: 99px; background: var(--bg-2); overflow: hidden; }
+.race-bar i { display: block; height: 100%; background: var(--brand-2); border-radius: 99px; }
+.race-pts { text-align: right; display: flex; flex-direction: column; line-height: 1.15; }
+.race-pts b { font-family: var(--head-font); font-size: 1.1rem; }
+.home-last { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.home-last-nm { font-family: var(--head-font); font-size: 1.35rem; }
+.home-links { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.home-links a { display: flex; flex-direction: column; gap: 3px; color: inherit; text-decoration: none; }
+@media (min-width: 900px) { .home { max-width: 720px; margin: 0 auto; } }
+
+/* Manager profile */
+.prof { max-width: 760px; margin: 0 auto; }
+.prof-head { display: flex; align-items: center; gap: 16px; padding: 18px; }
+.prof-head h1 { margin: 0; }
+.prof-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.prof-tiles > div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 6px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.prof-tiles b { font-family: var(--head-font); font-size: 1.4rem; line-height: 1.1; }
+.prof-tiles span { font-size: 11px; color: var(--muted); }
+.prof-tiles.sm { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.prof-tiles.sm > div { background: var(--bg-2); border: 0; }
+.prof-troph { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.prof-troph span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 9px; border-radius: 999px; background: var(--accent-soft); font-size: 14px; }
+.prof-troph svg { width: 18px; height: 18px; color: var(--accent); }
+.prof-fin { border-top: 1px solid var(--line); margin-top: 8px; }
+.pf-row { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.pf-row:last-child { border-bottom: 0; }
+.pf-nm { flex: 1; min-width: 0; font-weight: 550; }
+.pf-rank { flex: none; width: 44px; text-align: center; font-weight: 700; font-size: 13px; padding: 3px 0; border-radius: 8px; background: var(--bg-2); color: var(--muted); }
+.pf-rank.win { background: var(--accent); color: #fff; }
+.pf-rank.pod { background: var(--accent-soft); color: var(--ink); }
+.pf-rec { font-weight: 700; font-variant-numeric: tabular-nums; }
+.pf-rec.up { color: var(--good); }
+.pf-rec.down { color: var(--bad); }
+@media (max-width: 520px) { .prof-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .prof-tiles.sm { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

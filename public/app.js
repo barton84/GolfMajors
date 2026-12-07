@@ -173,6 +173,12 @@ const initials = (name) => {
   if (!w.length) return '?';
   return (w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2)).toUpperCase();
 };
+const REACTIONS = ['🔥', '😂', '🤮', '🐐', '👀'];
+// The reactions on a pick, as the board shows them: the top two, with how many.
+function rxBadge(p) {
+  const list = Object.entries(p.rx || {}).filter(([, n]) => n.length).sort((a, b) => b[1].length - a[1].length).slice(0, 2);
+  return list.length ? `<span class="tb-rx">${list.map(([e, n]) => `${e}${n.length > 1 ? `<b>${n.length}</b>` : ''}`).join('')}</span>` : '';
+}
 const fmtSalary = (n) => `$${Number(n).toLocaleString('en-US')}`;
 const statusLabel = { setup: 'Setting up', drafting: 'Drafting', live: 'Live', final: 'Final' };
 
@@ -236,6 +242,24 @@ async function loadIndex() {
   p.innerHTML = pick.length
     ? pick.map((d) => `<option value="${esc(d.id)}">${esc(d.name)}${d.status === 'final' ? '' : ` (${statusLabel[d.status]})`}</option>`).join('')
     : '<option value="">No tournaments yet</option>';
+  // Rebuilding the list loses the selection, and this often finishes after the page has drawn,
+  // so put back whichever tournament the page is showing.
+  if (pickerId) setPicker(pickerId);
+}
+let pickerId = null;
+function setPicker(id) {
+  pickerId = id;
+  const p = $('#draftPicker');
+  // An old tournament is kept out of the picker, but if you are looking at one it should say
+  // so rather than sitting blank.
+  if (!p.querySelector(`option[value="${CSS.escape(id)}"]`)) {
+    const entry = index.drafts.find((d) => d.id === id);
+    const o = document.createElement('option');
+    o.value = id;
+    o.textContent = entry?.name || (loadedDraft?.id === id ? loadedDraft.name : '') || id;
+    p.prepend(o);
+  }
+  p.value = id;
 }
 $('#draftPicker').onchange = (e) => { if (e.target.value) location.hash = `#/d/${e.target.value}`; };
 
@@ -247,7 +271,7 @@ const NAV_ICON = {
   field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
 };
-const MORE_VIEWS = ['rules', 'history', 'stats', 'admin', 'account'];
+const MORE_VIEWS = ['rules', 'history', 'stats', 'admin', 'account', 'home'];
 
 // Park the pill over whichever tab is active. Measured rather than calculated, so it stays
 // right whatever the tab count or the phone width.
@@ -290,23 +314,12 @@ function setTabs(draft, active) {
     links.push(['field', `${base}/field`, 'Field']);
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
+  links.push(['home', '#/home', 'Home']);
   links.push(['history', '#/history', 'Past Winners']);
   links.push(['stats', '#/stats', 'Stats']);
   links.push(['admin', '#/admin', 'Admin']);
   t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === active ? 'active' : ''}">${label}</a>`).join('');
-  if (draft) {
-    const p = $('#draftPicker');
-    // An old tournament is kept out of the picker, but if you are looking at one it should say
-    // so rather than sitting blank.
-    if (!p.querySelector(`option[value="${CSS.escape(draft.id)}"]`)) {
-      const entry = index.drafts.find((d) => d.id === draft.id);
-      const o = document.createElement('option');
-      o.value = draft.id;
-      o.textContent = entry?.name || draft.name || draft.id;
-      p.prepend(o);
-    }
-    p.value = draft.id;
-  }
+  if (draft) setPicker(draft.id);
   drawBottomNav(draft, active);
 }
 
@@ -350,13 +363,19 @@ async function route() {
   window.scrollTo({ top: 0, behavior: 'instant' });
   startPending(parts);
   try {
-    if (!parts.length) {
+    if (!parts.length || parts[0] === 'home') {
       await loadIndex();
       if (stale()) return;
       cancelPending();
-      if (!index.currentId) return renderEmpty();
-      return go(`#/d/${index.currentId}`, true);
+      if (!index.currentId && !index.drafts.length) return renderEmpty();
+      // Draft night and tournament week open straight on the tournament. Between majors the
+      // home page has the countdown, the season race and the latest result instead.
+      const cur = index.drafts.find((d) => d.id === index.currentId);
+      if (!parts.length && cur && cur.status !== 'final') return go(`#/d/${cur.id}`, true);
+      setTabs(cur || null, 'home');
+      return renderHome();
     }
+    if (parts[0] === 'm' && parts[1]) { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderProfile(decodeURIComponent(parts[1])); }
     if (parts[0] === 'history') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
     if (parts[0] === 'stats') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderStats(); }
     if (parts[0] === 'admin') {
@@ -441,6 +460,146 @@ async function currentDraftStub() {
 }
 window.addEventListener('hashchange', route);
 
+// ---------- home page and manager profiles ----------
+// The men's majors, Thursday to Sunday. Add next year's when they are announced; the page just
+// shows the next one still to come.
+const MAJOR_DATES = [
+  { name: 'The Masters', start: '2027-04-08', end: '2027-04-11', venue: 'Augusta National' },
+  { name: 'PGA Championship', start: '2027-05-20', end: '2027-05-23', venue: 'PGA Frisco' },
+  { name: 'U.S. Open', start: '2027-06-17', end: '2027-06-20', venue: 'Pebble Beach' },
+  { name: 'The Open', start: '2027-07-15', end: '2027-07-18', venue: 'St Andrews' },
+];
+const SEASON_POINTS = [10, 6, 4, 3, 2];
+// Past Winners writes a shared win as "Walker*/Pete": the first name is enough for a face.
+const champName = (w) => String(w || '').split('/')[0].replace('*', '').trim();
+const seasonPoints = (rank) => SEASON_POINTS[rank - 1] ?? 1;
+const majorKey = (name) => String(name || '').toLowerCase().replace(/^the\s+/, '').replace(/\s+championship$/, '').replace(/[^a-z]/g, '');
+
+// Every manager's finish in every tournament, rebuilt from the head to head pairs the stats
+// already carry: key -> Map(tournament id -> { rank, field, name, year }).
+function finishesFrom(stats) {
+  const out = new Map();
+  const put = (key, m, rank) => {
+    if (!out.has(key)) out.set(key, new Map());
+    out.get(key).set(m.id, { id: m.id, rank, field: m.field, name: m.name, year: m.year });
+  };
+  (stats.h2h || []).forEach((h) => h.meetings.forEach((m) => { put(h.a, m, m.aRank); put(h.b, m, m.bRank); }));
+  return out;
+}
+function statsFace(avatars, key, name, cls = 'sm') {
+  const a = avatars[key];
+  return a
+    ? `<span class="face ${cls}">${faceImg(avatarUrl(a))}</span>`
+    : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
+}
+
+async function renderHome() {
+  app.innerHTML = `<div class="home stack">${skeleton(6)}</div>`;
+  const [bundle, { winners }] = await Promise.all([api('GET', '/stats'), api('GET', '/history')]);
+  if (!$('.home')) return;
+  const stats = bundle.majors?.tournaments ? bundle.majors : bundle.all;
+  const avatars = bundle.avatars || {};
+  const now = new Date();
+  const next = MAJOR_DATES.find((m) => new Date(`${m.end}T23:59:00`) >= now);
+  const upcoming = index.drafts.find((d) => !d.historical && d.status !== 'final');
+  // The most recent finished tournament: by year, then by when in the season it falls.
+  const SEASON_ORDER = { players: 0, masters: 1, pga: 2, usopen: 3, open: 4 };
+  const when = (d) => d.year * 100 + (SEASON_ORDER[majorKey(d.major)] ?? 5) + (d.historical ? 0 : 50);
+  const lastFinal = index.drafts.filter((d) => d.status === 'final').sort((a, b) => when(b) - when(a))[0];
+
+  // Countdown to the next major, and who won it last time.
+  let hero = '';
+  if (next) {
+    const start = new Date(`${next.start}T12:00:00`);
+    const days = Math.max(0, Math.ceil((start - now) / 86_400_000));
+    const prev = (winners || []).filter((w) => majorKey(w.tournament) === majorKey(next.name) && w.winner).sort((a, b) => b.year - a.year)[0];
+    const fmt = (d) => new Date(`${d}T12:00:00`).toLocaleDateString([], { month: 'short', day: 'numeric' });
+    hero = `<section class="card home-next">
+        <span class="home-k">Next major</span>
+        <h1>${esc(next.name)}</h1>
+        <div class="small muted">${fmt(next.start)} to ${fmt(next.end)} &middot; ${esc(next.venue)}</div>
+        <div class="home-count"><b>${days}</b><span>${days === 1 ? 'day' : 'days'} to go</span></div>
+        ${prev ? `<div class="home-def">${statsFace(avatars, personSlug(champName(prev.winner)), champName(prev.winner), 'sm')}<span>Defending champion: <b>${esc(champName(prev.winner))}</b>, ${esc(prev.year)}</span></div>` : ''}
+        ${upcoming ? `<a class="btn primary" href="#/d/${esc(upcoming.id)}">Go to ${esc(upcoming.name)}</a>` : ''}
+      </section>`;
+  }
+
+  // Season race: points for each finish in this year's majors.
+  const year = Math.max(...(stats.years || [now.getFullYear()]));
+  const fin = finishesFrom(stats);
+  const race = stats.career.map((c) => {
+    const rows = [...(fin.get(c.key)?.values() || [])].filter((r) => r.year === year);
+    return { ...c, pts: rows.reduce((a, r) => a + seasonPoints(r.rank), 0), n: rows.length, wins: rows.filter((r) => r.rank === 1).length };
+  }).filter((r) => r.n).sort((a, b) => b.pts - a.pts || b.wins - a.wins);
+  const top = race[0]?.pts || 1;
+  const raceCard = race.length ? `<section class="card"><div class="pad" style="padding-bottom:4px"><h2 style="margin:0">${year} season race</h2>
+      <p class="tiny muted" style="margin:3px 0 0">10 points for a win, 6 for 2nd, 4 for 3rd, 3, 2, then 1 for playing.</p></div>
+      <ol class="race">${race.map((r, i) => `<li><span class="race-n">${i + 1}</span><a href="#/m/${esc(r.key)}" class="race-who">${statsFace(avatars, r.key, r.name)}<b>${esc(r.name)}</b></a>
+        <span class="race-bar"><i style="width:${Math.round((r.pts / top) * 100)}%"></i></span><span class="race-pts"><b>${r.pts}</b>${r.wins ? `<span class="tiny muted">${r.wins} ${r.wins === 1 ? 'win' : 'wins'}</span>` : ''}</span></li>`).join('')}</ol></section>` : '';
+
+  // Latest result.
+  let latest = '';
+  if (lastFinal) {
+    // Read the finish order from the stats, which come from the stored final standings, so a
+    // tournament missing from the Past Winners list still shows who won it.
+    const finAll = finishesFrom(bundle.all || stats);
+    const at = (rank) => (bundle.all || stats).career.filter((c) => finAll.get(c.key)?.get(lastFinal.id)?.rank === rank).map((c) => c.name);
+    const row = (winners || []).find((x) => x.winner && Number(x.year) === Number(lastFinal.year) && majorKey(x.tournament) === majorKey(lastFinal.major));
+    const firsts = at(1);
+    const w = firsts.length ? { winner: firsts.join('/'), runnerUp: at(2).join(' and ') || row?.runnerUp } : row;
+    const nm = w ? champName(w.winner) : '';
+    latest = `<section class="card pad home-last">
+        <span class="home-k">Latest result</span>
+        ${w ? `<a class="plain row" style="gap:12px;align-items:center" href="#/m/${encodeURIComponent(personSlug(nm))}">${statsFace(avatars, personSlug(nm), nm, 'lg')}
+          <div><b class="home-last-nm">${esc(w.winner.replace('*', ''))}</b><div class="small muted">won ${esc(lastFinal.name)}${w.runnerUp ? `, ahead of ${esc(w.runnerUp.replace('*', ''))}` : ''}</div></div></a>` : `<b>${esc(lastFinal.name)}</b>`}
+        <a class="btn sm" href="#/d/${esc(lastFinal.id)}/leaderboard">Final standings</a>
+      </section>`;
+  }
+
+  app.innerHTML = `<div class="home stack">${hero}${raceCard}${latest}
+      <div class="home-links"><a class="card pad" href="#/history"><b>Past Winners</b><span class="tiny muted">Every major since 2022</span></a><a class="card pad" href="#/stats"><b>Stats</b><span class="tiny muted">Records and head to head</span></a></div>
+    </div>`;
+}
+
+async function renderProfile(key) {
+  app.innerHTML = `<div class="stack">${skeleton(8)}</div>`;
+  const bundle = await api('GET', '/stats');
+  const stats = bundle.majors?.tournaments ? bundle.majors : bundle.all;
+  const all = bundle.all;
+  const c = stats.career.find((x) => x.key === key) || all.career.find((x) => x.key === key);
+  if (!c) { app.innerHTML = '<div class="card pad">Nobody by that name. <a href="#/stats">Back to Stats</a></div>'; return; }
+  const avatars = bundle.avatars || {};
+  const fin = [...(finishesFrom(all).get(key)?.values() || [])].sort((a, b) => b.year - a.year || b.name.localeCompare(a.name));
+  const trophies = (stats.majors?.wins || []).filter((w) => w.key === key);
+  const dr = (all.drafting || []).find((x) => x.key === key);
+  const steal = (all.steals || []).find((x) => x.key === key);
+  const bust = (all.busts || []).find((x) => x.key === key);
+  const rivals = (all.h2h || []).filter((h) => h.a === key || h.b === key).map((h) => {
+    const me1 = h.a === key;
+    return { key: me1 ? h.b : h.a, name: me1 ? h.bName : h.aName, w: me1 ? h.aWins : h.bWins, l: me1 ? h.bWins : h.aWins, n: h.meetings.length };
+  }).sort((a, b) => b.n - a.n);
+  const tile = (v, k) => `<div><b>${v}</b><span>${k}</span></div>`;
+  const rankCls = (r) => (r === 1 ? 'win' : r <= 3 ? 'pod' : '');
+  app.innerHTML = `<div class="prof stack">
+      <section class="card prof-head">
+        ${statsFace(avatars, key, c.name, 'xl')}
+        <div><h1>${esc(c.name)}</h1><div class="small muted">${c.years?.length ? `${stats === bundle.majors ? 'Majors' : 'Playing'} since ${Math.min(...c.years)}` : ''}</div></div>
+      </section>
+      <div class="prof-tiles">${tile(c.wins, c.wins === 1 ? 'Win' : 'Wins')}${tile(c.podiums, 'Podiums')}${tile(c.played, 'Played')}${tile(c.avgFinish, 'Avg finish')}${tile(c.rating, 'Rating')}</div>
+      ${trophies.length ? `<section class="card pad"><h2 class="lob-h">Trophy case</h2><div class="prof-troph">${trophies.map((t) => `<span>${TROPHY}<b>${t.wins}</b> ${esc(shortMajor(t.major))}</span>`).join('')}</div></section>` : ''}
+      <section class="card"><div class="pad" style="padding-bottom:4px"><h2 class="lob-h">Every finish</h2></div>
+        <div class="prof-fin">${fin.map((r) => `<a href="#/d/${esc(r.id)}/leaderboard" class="pf-row"><span class="pf-rank ${rankCls(r.rank)}">${ordinal(r.rank)}</span><span class="pf-nm">${esc(r.name)}</span><span class="tiny muted">of ${r.field}</span></a>`).join('') || '<p class="pad muted small">No finished tournaments yet.</p>'}</div></section>
+      ${dr ? `<section class="card pad stack"><h2 class="lob-h">As a drafter</h2>
+        <div class="prof-tiles sm">${tile(`${dr.cutPct}%`, 'Make the cut')}${tile(`${dr.top10Pct}%`, 'Top 10s')}${tile(dr.avgPlace, 'Avg golfer finish')}${tile(`${dr.firstRoundCutPct}%`, '1st rounders cut')}</div>
+        ${steal ? `<div class="small"><b>Best steal:</b> ${esc(steal.golfer)} in round ${steal.round}, who won ${esc(steal.tournament.name)}.</div>` : ''}
+        ${bust ? `<div class="small"><b>Worst bust:</b> ${esc(bust.golfer)} in round ${bust.round} of ${esc(bust.tournament.name)}${bust.pos ? `, finished ${esc(bust.pos)}` : ', missed the cut'}.</div>` : ''}
+      </section>` : ''}
+      ${rivals.length ? `<section class="card"><div class="pad" style="padding-bottom:4px"><h2 class="lob-h">Head to head</h2><p class="tiny muted" style="margin:3px 0 0">Who finished higher, every time they both played.</p></div>
+        <div class="prof-fin">${rivals.map((r) => `<a href="#/m/${esc(r.key)}" class="pf-row">${statsFace(avatars, r.key, r.name, 'xs')}<span class="pf-nm">${esc(r.name)}</span><span class="pf-rec ${r.w > r.l ? 'up' : r.w < r.l ? 'down' : ''}">${r.w}-${r.l}</span></a>`).join('')}</div></section>` : ''}
+      <div class="row"><a class="btn sm" href="#/stats">All stats</a></div>
+    </div>`;
+}
+
 function renderEmpty() {
   setTabs(null, '');
   app.innerHTML = `<div class="card pad" style="text-align:center;padding:48px 16px">
@@ -474,7 +633,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.07.7';
+const APP_VERSION = '2026.12.07.9';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -728,6 +887,43 @@ const GHOST = 'style="background:rgba(255,255,255,.15);color:inherit;border-colo
 // who picks when, and one button into the room. The same page after the draft, with the teams
 // filled in. Presence is deliberately not reported from here, so a green dot means someone is
 // actually in the room.
+// After the last pick: who got value and who reached, judged by DraftKings salary, which is the
+// nearest thing we have to a consensus ranking. Only drawn when the field has salaries.
+function draftRecap(state, m) {
+  const paid = state.field.filter((f) => f.salary).sort((a, b) => b.salary - a.salary);
+  if (!state.picks.length || paid.length < state.picks.length * 0.6) return '';
+  const rank = new Map(paid.map((f, i) => [f.key, { rank: i + 1, salary: f.salary }]));
+  const s = state.settings;
+  const rows = state.picks.map((p) => {
+    const r = rank.get(p.key);
+    return r ? { ...p, rank: r.rank, salary: r.salary, diff: p.n - r.rank } : null;
+  }).filter(Boolean);
+  if (!rows.length) return '';
+  const steal = rows.reduce((a, b) => (b.diff > a.diff ? b : a));
+  const reach = rows.reduce((a, b) => (b.diff < a.diff ? b : a));
+  const GRADES = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C'];
+  const teams = state.order.map((id) => {
+    const mine = rows.filter((r) => r.managerId === id);
+    const payroll = mine.filter((r) => r.round <= s.starters).reduce((a, r) => a + r.salary, 0);
+    const best = mine.length ? mine.reduce((a, b) => (b.diff > a.diff ? b : a)) : null;
+    return { id, payroll, best };
+  }).sort((a, b) => b.payroll - a.payroll);
+  teams.forEach((t, i) => { t.grade = GRADES[Math.min(GRADES.length - 1, Math.floor((i / teams.length) * GRADES.length))]; });
+  const line = (r) => `${esc(r.name)} went ${ordinal(r.n)}, ${ordinal(r.rank)} by salary`;
+  return `<section class="card pad stack recap">
+      <h2 class="lob-h">Draft recap</h2>
+      <div class="recap-hi">
+        <div><span class="tiny muted">Steal of the draft</span><b>${esc(steal.name)}</b><span class="small">${esc(mgrName(state, steal.managerId))} took him ${ordinal(steal.n)}. Salary says ${ordinal(steal.rank)}.</span></div>
+        <div><span class="tiny muted">Biggest reach</span><b>${esc(reach.name)}</b><span class="small">${esc(mgrName(state, reach.managerId))} took him ${ordinal(reach.n)}. Salary says ${ordinal(reach.rank)}.</span></div>
+      </div>
+      <ol class="recap-list">${teams.map((t) => `<li class="${m && m.managerId === t.id ? 'me' : ''}">
+          <span class="recap-g">${t.grade}</span>
+          ${mgrFace(state, t.id, 'sm')}
+          <span class="recap-txt"><b>${esc(mgrName(state, t.id))}</b><span class="tiny muted">Payroll ${fmtSalary(t.payroll)}${t.best && t.best.diff > 0 ? ` &middot; Best value: ${line(t.best)}` : ''}</span></span></li>`).join('')}</ol>
+      <p class="tiny muted" style="margin:0">Grades rank each team by the DraftKings salary of its ${s.starters} starters. Just for fun: the golf decides.</p>
+    </section>`;
+}
+
 function renderLobby(draft) {
   let state = draft;
   app.innerHTML = `
@@ -814,6 +1010,7 @@ function renderLobby(draft) {
         </div>
         ${here}${adminRow}
       </section>
+      ${done ? draftRecap(state, m) : ''}
       ${teams}
       <section class="card pad stack">
         <h2 class="lob-h">Format</h2>
@@ -872,6 +1069,8 @@ function renderDraftRoom(draft) {
   let followed = '';              // the cell the board last scrolled itself to
   let boardHtml = '';             // what the board last drew, so an unchanged poll is a no-op
   const adminLists = {}; // managerId -> { pick, keys } for picking on someone's behalf
+  const forms = new Map(); // golfer key -> last five finishes, newest first (null: none on ESPN)
+  let formBusy = false;
   app.innerHTML = `
     <div class="room">
       <header class="room-top">
@@ -913,6 +1112,56 @@ function renderDraftRoom(draft) {
   // pull on. A tap on a tab still just changes tab.
   makeSheetDraggable($('#dsheet'), $('#dsHead'));
   lockBoardAxis($('#board'));
+  // More form as the list scrolls, whichever box is doing the scrolling.
+  {
+    let t = 0;
+    const later = () => { clearTimeout(t); t = setTimeout(wantForms, 180); };
+    $('#plist').addEventListener('scroll', later, { passive: true });
+    $('#dsheet')?.addEventListener('scroll', later, { passive: true, capture: true });
+  }
+  // Tap a pick to react to it. A pan of the board is not a tap.
+  {
+    const board = $('#board');
+    let down = null;
+    board.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
+    board.addEventListener('click', (e) => {
+      const t = e.target.closest('.tb-tile.took[data-n]');
+      if (!t) return;
+      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 8) return;
+      reactSheet(Number(t.dataset.n));
+    });
+  }
+  function reactSheet(n) {
+    const sh = $('#sheet');
+    const draw = () => {
+      const p = state.picks.find((x) => x.n === n);
+      if (!p) { sh.close(); return; }
+      const who = me(state);
+      const myName = who && mgrName(state, who.managerId);
+      const rx = p.rx || {};
+      sh.innerHTML = `<div class="grabber"></div>
+        <h4>${esc(p.name)}</h4><div class="rx-body">
+        <div class="tiny muted rx-sub">Pick ${p.n}, round ${p.round}, by ${esc(mgrName(state, p.managerId))}</div>
+        <div class="rx-row">${REACTIONS.map((emo) => {
+          const names = rx[emo] || [];
+          return `<button class="rx-btn ${myName && names.includes(myName) ? 'on' : ''}" data-emo="${emo}" ${who ? '' : 'disabled'}><span class="rx-e">${emo}</span><span class="rx-c">${names.length || ''}</span></button>`;
+        }).join('')}</div>
+        <div class="tiny muted rx-who">${Object.entries(rx).map(([emo, names]) => `${emo} ${names.map(esc).join(', ')}`).join('<br>') || 'No reactions yet.'}</div></div>
+        <div class="sheet-foot">${who ? '' : '<button class="btn primary" data-act="signin">Sign in to react</button>'}<button class="btn" data-act="close">Close</button></div>`;
+      $$('[data-emo]', sh).forEach((b) => (b.onclick = () => guard(async () => {
+        b.disabled = true;
+        state = await api('POST', `/draft/${state.id}/react`, { managerId: who.managerId, pin: who.pin, n, emoji: b.dataset.emo });
+        drawBoard();
+        draw();
+      })));
+      const si = $('[data-act="signin"]', sh);
+      if (si) si.onclick = () => { sh.close(); identify(state).then((ok) => { drawAll(); if (ok) reactSheet(n); }); };
+      $('[data-act="close"]', sh).onclick = () => sh.close();
+    };
+    draw();
+    openBottomSheet(sh);
+    sh.onclick = (e) => { if (clickedOutside(sh, e)) sh.close(); };
+  }
   $('#search').oninput = (e) => { search = e.target.value.toLowerCase(); drawPlayers(); };
   $('#searchBtn').onclick = () => {
     const box = $('#search');
@@ -1084,6 +1333,39 @@ function renderDraftRoom(draft) {
       document.documentElement.style.setProperty('--ds-max', `${dsMax}px`);
     }
   }
+  // Last five finishes under each name, fetched a screenful at a time as the list scrolls.
+  function formChips(key) {
+    if (!forms.has(key)) return '';
+    const f = forms.get(key);
+    if (!f || !f.length) return '<span class="fm-none">No recent results</span>';
+    return `<span class="fm-l">Form</span>${f.map((p) => {
+      const n = parseInt(String(p).replace(/^T/, ''), 10);
+      const cls = Number.isNaN(n) ? 'mc' : n === 1 ? 'win' : n <= 10 ? 't10' : n <= 25 ? 't25' : '';
+      return `<span class="fm ${cls}">${esc(Number.isNaN(n) ? String(p).slice(0, 3) : p)}</span>`;
+    }).join('')}`;
+  }
+  async function wantForms() {
+    if (formBusy) return;
+    const list = $('#plist');
+    if (!list) return;
+    const box = list.getBoundingClientRect();
+    const keys = [...new Set($$('[data-form]', list).filter((el) => {
+      if (forms.has(el.dataset.form)) return false;
+      const r = (el.closest('.ds-row') || el).getBoundingClientRect();
+      return r.bottom > box.top - 200 && r.top < Math.max(box.bottom, innerHeight) + 400;
+    }).map((el) => el.dataset.form))].slice(0, 30);
+    if (!keys.length) return;
+    formBusy = true;
+    let more = false;
+    try {
+      const r = await api('GET', `/draft/${state.id}/forms?keys=${keys.map(encodeURIComponent).join(',')}`);
+      keys.forEach((k) => { if (k in r.forms) forms.set(k, r.forms[k]); else more = true; });
+      $$('#plist [data-form]').forEach((el) => { if (forms.has(el.dataset.form) && !el.innerHTML) el.innerHTML = formChips(el.dataset.form); });
+    } catch { more = false; }
+    formBusy = false;
+    if (more) setTimeout(wantForms, 300);
+  }
+
   function drawPlayers() {
     const list = $('#plist');
     if (!list) return;
@@ -1124,7 +1406,8 @@ function renderDraftRoom(draft) {
       const bits = [];
       if (g.teeTime) bits.push(`<span class="tee">${esc(fmtTee(g.teeTime))}</span>`);
       if (state.showSalaries !== false && g.salary) bits.push(`<span class="sal">${fmtSalary(g.salary)}</span>`);
-      return bits.length ? `<span class="ds-meta">${bits.join('')}</span>` : '';
+      return (bits.length ? `<span class="ds-meta">${bits.join('')}</span>` : '')
+        + (g.espnId ? `<span class="ds-form" data-form="${esc(g.key)}">${formChips(g.key)}</span>` : '');
     };
     // Tapping the name opens the golfer: their form before the tournament starts, their card
     // once it has. Only for golfers ESPN knows about, so nothing looks tappable when it is not.
@@ -1181,6 +1464,7 @@ function renderDraftRoom(draft) {
         ? rows.map((g, i) => row(g, i + 1)).join('')
         : empty(state.field.length ? 'No golfers match.' : 'The field has not been loaded yet.');
     }
+    wantForms();
     $$('#plist [data-golfer]').forEach((b) => {
       const open = () => showGolfer(state, b.dataset.golfer, b.dataset.gname, null);
       b.onclick = open;
@@ -1226,10 +1510,10 @@ function renderDraftRoom(draft) {
         if (p) {
           const g = state.field.find((f) => f.key === p.key);
           const [first, last] = split(p.name);
-          html += `<div class="tb-tile took ${mineCell ? 'mine' : ''}" style="--mgr:${bg}">
+          html += `<div class="tb-tile took ${mineCell ? 'mine' : ''}" style="--mgr:${bg}" data-n="${p.n}">
             <span class="tb-top"><span class="tb-first">${esc(first)}</span><span class="tb-pk">${pickNo}</span></span>
             <span class="tb-last">${esc(last)}</span>
-            ${g?.teeTime ? `<span class="tb-tee">${esc(fmtTee(g.teeTime))}</span>` : ''}</div>`;
+            ${g?.teeTime ? `<span class="tb-tee">${esc(fmtTee(g.teeTime))}</span>` : ''}${rxBadge(p)}</div>`;
         } else if (now) {
           html += `<div class="tb-tile now"><span class="tb-top"><span></span><span class="tb-pk">${pickNo}</span></span><span class="tb-on">On the clock</span></div>`;
         } else {
@@ -1347,20 +1631,34 @@ function renderDraftRoom(draft) {
 
 async function identify(draft) {
   const m = $('#modal');
+  // Nobody is picked to start with: a tap on your own photo is the first step, so nobody signs
+  // in as the first name on the list by tapping Continue too fast.
   m.innerHTML = `<h3>Who are you?</h3>
     <form method="dialog" class="stack">
-      <label class="field">Manager<select name="mid">${draft.managers.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select></label>
-      <label class="field">PIN<input name="pin" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="4-digit PIN" /></label>
+      <input type="hidden" name="mid" value="" />
+      <div class="who-grid" role="radiogroup" aria-label="Manager">${draft.managers.map((x) => `<button type="button" class="who-tile" role="radio" aria-checked="false" data-mid="${esc(x.id)}">${mgrFace(draft, x.id, 'lg')}<span>${esc(x.name)}</span></button>`).join('')}</div>
+      <label class="field" id="pinField" hidden>PIN<input name="pin" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="4-digit PIN" /></label>
       <div class="notice bad" id="pinErr" hidden></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Continue</button></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok" id="whoOk" disabled>Continue</button></div>
     </form>`;
   m.showModal();
+  $$('.who-tile', m).forEach((b) => (b.onclick = () => {
+    $$('.who-tile', m).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+    const form = $('form', m);
+    form.mid.value = b.dataset.mid;
+    $('#pinField', m).hidden = false;
+    $('#pinErr', m).hidden = true;
+    $('#whoOk', m).disabled = false;
+    form.pin.value = '';
+    form.pin.focus();
+  }));
   return new Promise((resolve) => {
     const form = $('form', m);
     form.onsubmit = async (e) => {
       if (e.submitter?.value !== 'ok') { m.close(); return resolve(false); }
       e.preventDefault();
       const managerId = form.mid.value;
+      if (!managerId) return;
       const pin = form.pin.value.trim();
       const r = await api('POST', `/draft/${draft.id}/verify-pin`, { managerId, pin }).catch((e) => ({ ok: false, error: e.message }));
       if (!r.ok) {
@@ -1562,9 +1860,114 @@ async function animateStandings(prev, teams) {
   card?.classList.remove('reshuffle');
 }
 
+// The prize for a finishing place, from the tournament's payouts (1st, 2nd, 3rd in order).
+const prizeFor = (draft, rank) => (draft.payouts || [])[rank - 1]?.prize || '';
+const SHARE_ICON = '<svg class="ic-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v6.5A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V12"/></svg>';
+const TROPHY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 6H4.5a2.5 2.5 0 0 0 2.6 4M17 6h2.5a2.5 2.5 0 0 1-2.6 4"/></svg>';
+
+// A finished tournament gets its winner up top: photo, margin, best golfer, prize.
+function champBanner(draft, lb) {
+  const winners = lb.teams.filter((t) => t.rank === 1);
+  const w = winners[0];
+  if (!w) return '';
+  const next = lb.teams.find((t) => t.rank > 1);
+  const margin = next ? next.toPar - w.toPar : 0;
+  const star = [...w.lineup].filter((g) => g.counting && typeof g.toPar === 'number').sort((a, b) => a.toPar - b.toPar)[0];
+  const prize = (draft.payouts || [])[0]?.prize;
+  const names = winners.map((t) => `<a class="plain" href="#/m/${encodeURIComponent(personSlug(t.manager))}">${esc(t.manager)}</a>`).join(' and ');
+  const by = winners.length > 1 ? 'Shared the win' : margin > 0 ? `Won by ${margin} ${margin === 1 ? 'stroke' : 'strokes'} over ${esc(next.manager)}` : `Won on the tiebreaker over ${esc(next?.manager || '')}`;
+  return `<section class="card champ">
+      <div class="champ-face">${mgrFace(draft, w.managerId, 'xl')}<span class="champ-cup">${TROPHY}</span></div>
+      <div class="champ-txt">
+        <span class="champ-k">${winners.length > 1 ? 'Champions' : 'Champion'}</span>
+        <span class="champ-nm">${names}</span>
+        <span class="small">${by} &middot; <b class="${parCls(w.toPar)}">${esc(w.toParDisplay)}</b></span>
+        ${star ? `<span class="tiny muted">Carried by ${esc(star.name)}, ${esc(fmtPar(star.toPar))}${prize ? ` &middot; Takes home ${esc(prize)}` : ''}</span>` : ''}
+      </div>
+    </section>`;
+}
+
+// The standings as a picture, for the group text. Drawn here in the browser, in the colours of
+// whichever theme you're using, then handed to the phone's share sheet.
+async function resultImage(draft, lb) {
+  const css = getComputedStyle(document.documentElement);
+  const v = (k, d) => css.getPropertyValue(k).trim() || d;
+  const C = { bg: v('--bg', '#f5f2e8'), card: v('--card', '#fff'), ink: v('--ink', '#17261d'), muted: v('--muted', '#5f6b62'), line: v('--line', '#ddd'), brand: v('--brand', '#0b5d2e'), brandInk: v('--brand-ink', '#fff'), accent: v('--accent', '#c9a227'), under: v('--under', '#b3261e'), good: v('--good', '#0f7a3d') };
+  const head = v('--head-font', 'Georgia, serif');
+  const body = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif';
+  await document.fonts?.ready;
+  const teams = lb.teams;
+  const W = 1080, ROW = 104, TOP = lb.final ? 470 : 300;
+  const H = TOP + teams.length * ROW + 130;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const x = cv.getContext('2d');
+  const round = (X, Y, w, h, r) => { x.beginPath(); x.roundRect(X, Y, w, h, r); };
+  x.fillStyle = C.bg; x.fillRect(0, 0, W, H);
+  x.fillStyle = C.brand; x.fillRect(0, 0, W, 200);
+  x.fillStyle = C.brandInk;
+  x.font = `700 64px ${head}`; x.fillText(draft.name, 60, 108, W - 120);
+  x.font = `500 32px ${body}`; x.globalAlpha = 0.85;
+  const state = lb.final ? 'Final standings' : lb.event?.state === 'in' ? 'Live standings' : 'Standings';
+  const when = new Date(lb.fetchedAt || Date.now());
+  x.fillText(lb.final ? state : `${state} · ${when.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}, ${when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`, 60, 160);
+  x.globalAlpha = 1;
+  const faces = await Promise.all(teams.map(async (t) => {
+    const url = avatarUrl(draft.managers.find((m) => m.id === t.managerId)?.avatar);
+    if (!url) return null;
+    const img = new Image(); img.src = url;
+    try { await img.decode(); return img; } catch { return null; }
+  }));
+  const drawFace = (i, cx, cy, r) => {
+    const t = teams[i];
+    const [bg, fg] = mgrColor(draft, t.managerId);
+    x.save(); x.beginPath(); x.arc(cx, cy, r, 0, Math.PI * 2); x.closePath(); x.fillStyle = bg; x.fill(); x.clip();
+    const img = faces[i];
+    if (img) { const s = Math.max((2 * r) / img.naturalWidth, (2 * r) / img.naturalHeight); x.drawImage(img, cx - (img.naturalWidth * s) / 2, cy - (img.naturalHeight * s) / 2, img.naturalWidth * s, img.naturalHeight * s); }
+    else { x.fillStyle = fg; x.font = `700 ${Math.round(r * 0.8)}px ${body}`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(initials(t.manager), cx, cy + 2); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; }
+    x.restore();
+  };
+  if (lb.final) {
+    const w = teams[0];
+    round(60, 240, W - 120, 190, 28); x.fillStyle = C.card; x.fill(); x.strokeStyle = C.accent; x.lineWidth = 4; x.stroke();
+    drawFace(0, 165, 335, 66);
+    x.fillStyle = C.accent; x.font = `700 26px ${body}`; x.fillText('CHAMPION', 260, 300);
+    x.fillStyle = C.ink; x.font = `700 62px ${head}`; x.fillText(teams.filter((t) => t.rank === 1).map((t) => t.manager).join(' & '), 260, 366, 560);
+    x.textAlign = 'right'; x.fillStyle = w.toPar < 0 ? C.under : C.ink; x.font = `700 70px ${head}`; x.fillText(w.toParDisplay, W - 100, 368); x.textAlign = 'left';
+  }
+  round(60, TOP, W - 120, teams.length * ROW, 28); x.fillStyle = C.card; x.fill();
+  teams.forEach((t, i) => {
+    const y = TOP + i * ROW;
+    if (i) { x.fillStyle = C.line; x.fillRect(90, y, W - 180, 2); }
+    const mid = y + ROW / 2;
+    x.fillStyle = C.muted; x.font = `700 40px ${head}`; x.fillText(String(t.rank), 100, mid + 14);
+    drawFace(i, 205, mid, 32);
+    x.fillStyle = C.ink; x.font = `600 40px ${body}`; x.fillText(t.manager, 262, mid + 14, 480);
+    x.textAlign = 'right';
+    x.fillStyle = t.toPar < 0 ? C.under : C.ink; x.font = `700 44px ${head}`; x.fillText(t.toParDisplay, W - 100, mid + 15);
+    x.textAlign = 'left';
+  });
+  x.fillStyle = C.muted; x.font = `500 28px ${body}`; x.textAlign = 'center';
+  x.fillText(location.host, W / 2, H - 52); x.textAlign = 'left';
+  return new Promise((res) => cv.toBlob(res, 'image/png'));
+}
+async function shareResult(draft, lb) {
+  const blob = await resultImage(draft, lb);
+  const file = new File([blob], `${draft.name.replace(/[^\w]+/g, '-')}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: draft.name }); } catch (e) { if (e.name !== 'AbortError') throw e; }
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = file.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast('Picture saved.');
+}
+
 function renderLeaderboard(draft) {
   app.innerHTML = `<div class="hero"><div><h1>${esc(draft.name)}</h1><div class="meta" id="lbMeta"></div></div>
-    <div class="row">${isAdmin() && draft.status !== 'final' ? '<button class="btn sm" id="refresh">Refresh</button>' : ''}</div></div>
+    <div class="row"><button class="btn sm" id="shareLb" hidden>${SHARE_ICON}Share</button>${isAdmin() && draft.status !== 'final' ? '<button class="btn sm" id="refresh">Refresh</button>' : ''}</div></div>
     <div id="lbErr"></div><div id="lb">${skeleton(7)}</div>`;
   let shown = null;   // the standings the last live poll drew, so the next one can animate the change
   const draw = async (force, pre) => {
@@ -1594,8 +1997,8 @@ function renderLeaderboard(draft) {
       return `<td class="num"><div class="wp ${x.win === bestWin && x.win > 0 ? 'fav' : ''}"><b>${pctTxt(x.win)}</b>${bar(x.win)}</div></td><td class="num hide-sm muted">${pctTxt(x.money)}</td>`;
     };
     const standings = `<div class="card"><div class="table-wrap"><table class="standings ${wp ? 'has-wp' : ''}">
-      <thead><tr><th>Pos</th><th>Manager</th><th class="num">To par</th>${wp ? `<th class="num">Win chance</th><th class="num hide-sm">Top ${wp.paid}</th>` : ''}<th class="num ${wp ? 'hide-sm' : ''}">Strokes</th><th class="num hide-sm">Pick</th></tr></thead><tbody>
-      ${lb.teams.map((t) => `<tr data-m="${esc(t.managerId)}" class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrFace(draft, t.managerId, 'xs')}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
+      <thead><tr><th>Pos</th><th>Manager</th><th class="num">To par</th>${wp ? `<th class="num"><span class="lbl-lg">Win chance</span><span class="lbl-sm">Win</span></th><th class="num hide-sm">Top ${wp.paid}</th>` : ''}<th class="num ${wp ? 'hide-sm' : ''}">Strokes</th><th class="num hide-sm">Pick</th></tr></thead><tbody>
+      ${lb.teams.map((t) => `<tr data-m="${esc(t.managerId)}" class="${t.rank === 1 ? 'first' : ''} ${t.managerId === mine ? 'mine' : ''}"><td class="rank">${t.rank}</td><td class="mgr">${mgrFace(draft, t.managerId, 'xs')}<a href="#" class="jump" data-team="${esc(t.managerId)}">${esc(t.manager)}</a>${lb.final && prizeFor(draft, t.rank) ? ` <span class="prize">${esc(prizeFor(draft, t.rank))}</span>` : ''}${t.tiedOnScore && started ? ` <button type="button" class="tb-chip" data-tb="${esc(t.managerId)}">Tiebreaker</button>` : ''}</td>
         <td class="num score ${parCls(t.toPar)}">${esc(t.toParDisplay)}</td>${wpCells(t)}<td class="num strokes ${wp ? 'hide-sm' : ''}">${t.strokes || '-'}</td><td class="num hide-sm muted">${t.draftPos}</td></tr>`).join('')}
       </tbody></table></div>
 </div>
@@ -1659,7 +2062,9 @@ function renderLeaderboard(draft) {
       return [t.managerId, p && row ? { ...p, top: row.offsetTop } : null];
     })) : null;
     if (!pre) shown = new Map(lb.teams.map((t) => [t.managerId, { toPar: t.toPar, rank: t.rank }]));
-    $('#lb').outerHTML = `<div id="lb" class="stack">${standings}${cutStrip}${sideBet}${tip}<div class="teams">${cards}${legend}</div></div>`;
+    $('#lb').outerHTML = `<div id="lb" class="stack">${lb.final ? champBanner(draft, lb) : ''}${standings}${cutStrip}${sideBet}${tip}<div class="teams">${cards}${legend}</div></div>`;
+    const share = () => guard(() => shareResult(draft, lb));
+    if ($('#shareLb') && started) { $('#shareLb').hidden = false; $('#shareLb').onclick = share; }
     if ($('#rotTip')) {
       const done = () => { store.set('rotTip', 'done'); $('#rotTip')?.remove(); };
       $('#rotTip button').onclick = done;
@@ -1825,6 +2230,7 @@ const ROOM_ICON = {
 };
 
 const SHEET_ICON = {
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>',
   rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   winners: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5.5H5.5A2.5 2.5 0 0 0 8 10M16 5.5h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 13v3M9 20h6M10.5 16h3l.5 4h-4z"/></svg>',
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2M12 18.5v2M4.9 7.8l1.7 1M17.4 15.2l1.7 1M4.9 16.2l1.7-1M17.4 8.8l1.7-1"/></svg>',
@@ -1959,6 +2365,7 @@ function showMore(draft) {
       : `<button class="srow" id="sheetLogin"><span class="ic">${SHEET_ICON.login}</span>Manager login<span class="chev">&rsaquo;</span></button>`}
     <h4>Tournament</h4>
     <a draggable="false" class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="#/home"><span class="ic">${SHEET_ICON.home}</span>Home<span class="chev">&rsaquo;</span></a>
     <a draggable="false" class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
     <a draggable="false" class="srow" href="#/stats"><span class="ic">${SHEET_ICON.stats}</span>Stats<span class="chev">&rsaquo;</span></a>
     <h4>Settings</h4>
@@ -2065,14 +2472,20 @@ function renderCut(draft) {
       $('#cutBody').outerHTML = `<div id="cutBody" class="card pad muted">${esc(c.reason || 'No projection yet.')}</div>`;
       return;
     }
-    const mgrRows = (c.managers || []).map((m) => `<tr>
-        <td class="mgr">${mgrFace(draft, m.managerId, 'xs')}${esc(m.manager)}</td>
-        <td class="num"><b>${m.expected.toFixed(1)}</b><span class="muted tiny"> of ${m.golfers.length}</span></td>
-        <td class="hide-sm"><div class="chips2">${m.golfers.map((g) => `<span class="gchip ${g.pct === null ? 'out' : g.pct >= 0.9 ? 'safe' : g.pct <= 0.1 ? 'gone' : 'bub'}">${esc(g.name.split(' ').slice(-1)[0])}<b>${g.pct === null ? '-' : pctTxt(g.pct)}</b></span>`).join('')}</div></td>
-      </tr>`).join('');
+    // One block per manager: the count up top, then their golfers from safest to shakiest,
+    // across the full width of the card so they read in order instead of in ragged columns.
+    const chip = (g) => `<span class="gchip ${g.pct === null ? 'out' : g.pct >= 0.9 ? 'safe' : g.pct <= 0.1 ? 'gone' : 'bub'}">${esc(g.name.split(' ').slice(-1)[0])}<b>${g.pct === null ? '-' : pctTxt(g.pct)}</b></span>`;
+    const mine = me(draft)?.managerId;
+    const mgrRows = (c.managers || []).map((m) => {
+      const golfers = [...m.golfers].sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1));
+      return `<div class="cutmgr ${m.managerId === mine ? 'mine' : ''}">
+        <div class="cutmgr-h">${mgrFace(draft, m.managerId, 'sm')}<b>${esc(m.manager)}</b>
+          <span class="cutmgr-n"><b>${c.final ? m.expected.toFixed(0) : m.expected.toFixed(1)}</b><span class="muted tiny"> of ${m.golfers.length}</span></span></div>
+        <div class="chips2">${golfers.map(chip).join('')}</div></div>`;
+    }).join('');
     const managers = `<section class="card"><div class="pad" style="padding-bottom:6px"><h2 style="margin:0">${c.final ? 'Golfers through the cut' : 'Projected to survive the cut'}</h2>
-      <p class="tiny muted" style="margin:4px 0 0">${c.final ? 'Out of each manager\'s 8 playing golfers.' : 'Expected number of each manager\'s 8 playing golfers to make the weekend.'}</p></div>
-      <div class="table-wrap"><table><thead><tr><th>Manager</th><th class="num">${c.final ? 'Made cut' : 'Expected'}</th><th class="hide-sm">Golfers</th></tr></thead><tbody>${mgrRows}</tbody></table></div></section>`;
+      <p class="tiny muted" style="margin:4px 0 0">${c.final ? 'Out of each manager\'s 8 playing golfers.' : 'Expected number of each manager\'s 8 playing golfers to make the weekend, then each golfer\'s chance, safest first.'}</p></div>
+      <div class="cutmgrs">${mgrRows}</div></section>`;
     if (c.final) {
       $('#cutBody').outerHTML = `<div id="cutBody" class="stack">
         <div class="notice">Cut line: <b>${esc(fmtPar(c.line))}</b> · ${c.madeCount} golfers made the weekend.</div>
@@ -2258,7 +2671,7 @@ function renderRules(draft) {
   const s = draft.settings;
   const pay = (draft.payouts || []).filter((p) => p.place || p.prize);
   app.innerHTML = `<div class="rules card pad stack" style="padding:28px">
-    <div style="text-align:center"><h1>Fantasy Golf Draft Rules</h1><p class="muted">${esc(draft.name)}</p>${draft.entryFee ? `<span class="fee">ENTRY FEE: ${esc(draft.entryFee)}</span>` : ''}</div>
+    <div style="text-align:center"><h1>Fantasy Golf Draft Rules</h1><p class="muted">${esc(draft.name)}</p>${draft.entryFee ? `<span class="fee">ENTRY FEE: ${esc(draft.entryFee)}</span>` : ''}${draft.entryFee && draft.paid ? `<p class="tiny muted" style="margin:8px 0 0">${Object.keys(draft.paid).filter((k) => draft.managers.some((m) => m.id === k)).length} of ${draft.managers.length} paid</p>` : ''}</div>
     <section><h2>Draft</h2><ul>
       <li>Draft order is randomly generated before the draft begins.</li>
       <li>The draft is a snake format (1 to ${draft.managers.length}, then ${draft.managers.length} to 1, and so on).</li>
@@ -2371,7 +2784,7 @@ async function renderStats() {
   function managersTab() {
     const top = stats.career[0];
     const rows = stats.career.map((c) => `<tr>
-      <td><div class="st-who">${face(c.key, c.name)}<b>${esc(c.name)}</b></div></td>
+      <td><a class="st-who" href="#/m/${encodeURIComponent(c.key)}">${face(c.key, c.name)}<b>${esc(c.name)}</b></a></td>
       <td class="num">${c.played}</td>
       <td class="num"><b>${c.wins}</b></td>
       <td class="num hide-s">${c.second}</td>
@@ -2397,7 +2810,7 @@ async function renderStats() {
     const get = (k, m) => wins.find((w) => w.key === k && w.major === m)?.wins || 0;
     const winners = stats.career.filter((c) => c.wins);
     return `<h2 class="st-h">Who owns what</h2>
-      <div class="card"><div class="table-wrap"><table class="st-table stick">
+      <div class="card"><div class="table-wrap"><table class="st-table stick own">
         <thead><tr><th>Manager</th>${majors.map((m) => `<th class="c">${esc(shortMajor(m.name))}</th>`).join('')}</tr></thead>
         <tbody>${winners.map((c) => `<tr><td><div class="st-who">${face(c.key, c.name)}<b>${esc(c.name)}</b></div></td>
           ${majors.map((m) => { const n = get(c.key, m.name); return `<td class="c">${n ? `<span class="st-trophy">${n}</span>` : '<span class="muted">-</span>'}</td>`; }).join('')}</tr>`).join('')}
@@ -2566,8 +2979,8 @@ async function renderHistory() {
     ${majorRows.length ? '<h2 class="st-h" style="margin-top:0">Major wins</h2>' : ''}
     <div class="wins" style="margin-bottom:${otherRows.length ? '14' : '18'}px">${ranked.map(([n, c]) => `<div class="card w"><b>${c}</b>${esc(n)}</div>`).join('')}</div>
     ${otherRows.length ? `<p class="tiny muted" style="margin:0 0 18px">Regular events: ${tally(otherRows).map(([n, c]) => `${esc(n)} ${c}`).join(', ')}.</p>` : ''}
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Year</th><th>Tournament</th><th>Winner</th><th class="c">Draft pos</th><th>Runner-up</th><th class="c">Draft pos</th><th>Side bet</th></tr></thead><tbody>
-    ${rows.map((w) => { const link = histLink(w); return `<tr><td>${esc(w.year)}</td><td>${link ? `<a href="#/d/${esc(link)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}${w.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}</td><td><b>${esc(w.winner || '')}</b></td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td>${esc(w.runnerUp || '-')}</td><td class="c">${esc(w.runnerUpDraftPos ?? '-')}</td><td>${esc(w.sideBet || '-')}</td></tr>`; }).join('')}
+    <div class="card"><div class="table-wrap"><table class="hist"><thead><tr><th>Year</th><th>Tournament</th><th>Winner</th><th class="c"><span class="lbl-lg">Draft pos</span><span class="lbl-sm">Pick</span></th><th class="hide-ph">Runner-up</th><th class="c hide-ph">Draft pos</th><th class="hide-ph">Side bet</th></tr></thead><tbody>
+    ${rows.map((w) => { const link = histLink(w); return `<tr><td>${esc(w.year)}</td><td class="wrap">${link ? `<a href="#/d/${esc(link)}/leaderboard">${esc(w.tournament)}</a>` : esc(w.tournament)}${w.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}</td><td>${w.winner ? `<a class="plain" href="#/m/${encodeURIComponent(personSlug(champName(w.winner)))}"><b>${esc(w.winner)}</b></a>` : ''}${w.runnerUp || w.sideBet ? `<span class="show-ph tiny muted">${[w.runnerUp ? `2nd ${esc(w.runnerUp)}` : '', w.sideBet ? `Side bet ${esc(w.sideBet)}` : ''].filter(Boolean).map((x) => `<span class="nw">${x}</span>`).join(' ')}</span>` : ''}</td><td class="c">${esc(w.winnerDraftPos ?? '-')}</td><td class="hide-ph">${esc(w.runnerUp || '-')}</td><td class="c hide-ph">${esc(w.runnerUpDraftPos ?? '-')}</td><td class="hide-ph">${esc(w.sideBet || '-')}</td></tr>`; }).join('')}
     </tbody></table></div></div>
     ${archived.length ? `<h2 style="margin-top:24px">Every tournament</h2><div class="card"><div class="table-wrap"><table><tbody>${archived.map((d) => `<tr><td><a href="#/d/${esc(d.id)}/leaderboard">${esc(d.name)}</a>${d.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}</td><td class="num"><a class="btn sm" href="#/d/${esc(d.id)}/draft">Draft board</a></td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }
@@ -2942,6 +3355,25 @@ function renderLogin() {
 }
 
 // Admin only: is everyone ready for draft night, and who has been using the app.
+// A ready-made text for someone who isn't set up yet, handed to the phone's share sheet so you
+// can pick them in Messages. Falls back to copying it.
+async function sendNudge(m, draft) {
+  const first = m.name.split(' ')[0];
+  const url = `${location.origin}/#/d/${draft.id}/draft`;
+  const steps = m.pin.locked
+    ? "Your PIN got locked after too many wrong tries. Tell me if you forgot it and I'll reset it, then sign in here"
+    : !m.pin.hasPin
+      ? 'Open this, tap Manager Login, pick your name and choose a 4-digit PIN. Then add it to your home screen so you get the alerts'
+      : 'Open this and add it to your home screen, so you get a buzz when you are on the clock';
+  const text = `${first}, the ${draft.name} draft is coming up. ${steps}: ${url}`;
+  if (navigator.share) {
+    try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') throw e; }
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+  toast(`Copied a text for ${first}. Paste it into Messages.`);
+}
+
 async function renderUsage() {
   app.innerHTML = `<div class="hero"><div><h1>Usage</h1><div class="meta" id="uMeta"></div></div>
     <div class="row"><a class="btn sm" href="#/admin">Back to admin</a></div></div>
@@ -2998,7 +3430,7 @@ async function renderUsage() {
       ? `<div class="small" style="margin-top:8px">${reachable} of ${u.managers.length} can be reached by notification.${reachable < u.managers.length ? ' The rest will need a text on draft night.' : ''}</div>`
       : '<div class="small" style="margin-top:8px">Notifications are not set up on the server yet.</div>';
     const chase = `<div class="notice">${notReady.length
-      ? `<b>Worth chasing before draft night</b>${notReady.map((m) => `<div>${esc(m.name)} ${esc(blockers(m).join(' and '))}.</div>`).join('')}`
+      ? `<b>Worth chasing before draft night</b>${notReady.map((m) => `<div class="chase-row"><span>${esc(m.name)} ${esc(blockers(m).join(' and '))}.</span><button class="btn sm" data-nudge="${esc(m.id)}">${SHARE_ICON}Text</button></div>`).join('')}`
       : '<b>Everyone has a PIN and has opened the app.</b>'}${reach}</div>`;
 
     const others = u.others.length
@@ -3018,6 +3450,10 @@ async function renderUsage() {
         <p class="tiny muted pad" style="padding-top:0">A visit is a stretch of use with at least half an hour since the last one. Nothing is recorded beyond these counters, and only you can see this page.</p>
       </section>
       ${others}</div>`;
+    $$('#uBody [data-nudge]').forEach((b) => (b.onclick = () => guard(async () => {
+      const m = u.managers.find((x) => x.id === b.dataset.nudge);
+      await sendNudge(m, u.draft);
+    })));
   };
   guard(draw);
   every(() => draw().catch(() => {}), 60_000);
@@ -3026,10 +3462,9 @@ async function renderUsage() {
 async function renderAdminHome() {
   await loadIndex();
   app.innerHTML = `<div class="hero"><div><h1>Admin</h1></div><div class="row"><a class="btn" href="#/admin/usage">Usage</a><a class="btn" href="#/admin/winners">Edit past winners</a><a class="btn primary" href="#/admin/new">Create a new draft</a><button class="btn sm" id="logout">Log out</button></div></div>
-    <div class="card"><div class="table-wrap"><table><thead><tr><th>Tournament</th><th>Status</th><th></th><th></th></tr></thead><tbody>
-    ${index.drafts.filter((d) => !d.historical).map((d) => `<tr><td><b>${esc(d.name)}</b>${d.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}</td><td>${statusLabel[d.status]}</td>
-      <td class="num">${d.id === index.currentId ? '' : `<button class="btn sm" data-current="${esc(d.id)}">Show on home page</button>`}</td>
-      <td class="num"><a class="btn sm primary" href="#/admin/${esc(d.id)}">Manage</a></td></tr>`).join('') || '<tr><td class="muted">No drafts yet.</td></tr>'}
+    <div class="card"><div class="table-wrap"><table><thead><tr><th>Tournament</th><th class="hide-ph">Status</th><th></th></tr></thead><tbody>
+    ${index.drafts.filter((d) => !d.historical).map((d) => `<tr><td class="wrap"><b>${esc(d.name)}</b>${d.isMajor ? '' : ' <span class="tag-reg">Regular</span>'}${d.id === index.currentId ? ' <span class="pill good">Home page</span>' : ''}<span class="show-ph tiny muted">${statusLabel[d.status]}</span></td><td class="hide-ph">${statusLabel[d.status]}</td>
+      <td class="num"><div class="btnrow">${d.id === index.currentId ? '' : `<button class="btn sm" data-current="${esc(d.id)}">Show on home page</button>`}<a class="btn sm primary" href="#/admin/${esc(d.id)}">Manage</a></div></td></tr>`).join('') || '<tr><td class="muted">No drafts yet.</td></tr>'}
     </tbody></table></div></div>
     ${index.drafts.some((d) => d.historical) ? `<details class="card disclose" style="margin-top:12px"><summary><span class="d-title">Imported history</span><span class="d-sum">${index.drafts.filter((d) => d.historical).length} tournaments</span>
       <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></summary>
@@ -3589,6 +4024,24 @@ async function renderCreate() {
   };
 }
 
+// Entry fees: a tick per manager, what's in the pot, and what it pays.
+const feeNumber = (v) => { const n = parseFloat(String(v || '').replace(/[^0-9.]/g, '')); return Number.isFinite(n) ? n : 0; };
+const money = (n) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+function feesCard(d) {
+  const paid = d.paid || {};
+  const fee = feeNumber(d.entryFee);
+  const n = d.managers.filter((m) => paid[m.id]).length;
+  const pays = (d.payouts || []).filter((p) => p.place || p.prize);
+  return `<section class="card pad stack fees"><h2>Entry fees</h2>
+      <div class="fee-sum"><div><b>${n} of ${d.managers.length}</b><span>paid</span></div>${fee ? `<div><b>${money(fee * n)}</b><span>of ${money(fee * d.managers.length)} in</span></div>` : ''}${pays.length ? `<div class="fee-pays">${pays.map((p) => `<span>${esc(p.place)} <b>${esc(p.prize)}</b></span>`).join('')}</div>` : ''}</div>
+      <div class="fee-list">${d.order.map((id) => {
+        const m = d.managers.find((x) => x.id === id);
+        return `<label class="fee-row ${paid[id] ? 'is-paid' : ''}">${mgrFace(d, id, 'sm')}<span class="fee-nm">${esc(m.name)}${paid[id] ? `<span class="tiny muted">Paid ${new Date(paid[id]).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>` : ''}</span><input type="checkbox" role="switch" data-paid="${esc(id)}" ${paid[id] ? 'checked' : ''} /></label>`;
+      }).join('')}</div>
+      <p class="tiny muted" style="margin:0">Everyone sees how many have paid on the Rules page, not who.</p>
+    </section>`;
+}
+
 async function renderManage(id) {
   let d = await api('GET', `/admin/draft/${id}`);
   const refresh = async () => { d = await api('GET', `/admin/draft/${id}`); draw(); };
@@ -3709,6 +4162,8 @@ async function renderManage(id) {
         <div id="pushAdmin" class="small muted">Loading...</div>
       </section>
 
+      ${feesCard(d)}
+
       <section class="card pad stack"><h2>Edit picks</h2>
         <p class="tiny muted">Put any golfer into a team's pick for the whole tournament, or swap two drafted golfers between teams.${d.status === 'final' ? ' This tournament is finalized, so click <b>Re-finalize</b> after editing to update the saved results.' : ''}</p>
         ${d.picks.length ? `<div class="stack" id="editPicks">
@@ -3750,6 +4205,7 @@ async function renderManage(id) {
 
   function bind() {
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
+    $$('[data-paid]').forEach((b) => (b.onchange = () => act('paid', { managerId: b.dataset.paid, paid: b.checked })));
     on('#start', () => act('status', { status: 'drafting' }, 'Draft is open'));
     on('#pause', () => act('status', { status: 'setup' }, 'Draft paused'));
     on('#reopen', () => act('status', { status: 'drafting' }, 'Draft reopened'));
