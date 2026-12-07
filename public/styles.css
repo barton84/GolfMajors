@@ -1211,3 +1211,138 @@ body.in-room .updbar { bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
 :root[data-theme='emerald'] dialog::backdrop { background: rgba(2, 10, 7, 0.55); }
 :root[data-theme='emerald'] .star.on { color: var(--accent); }
 :root[data-theme='emerald'] .seg2 button.on { background: var(--brand); color: #ffffff; }
+
+/* =========================================================================
+   MASTERS (key 'clubhouse', shown in the picker as "Masters")
+   A tournament scoreboard look: white boards on a cream page, deep course greens for the
+   header rows, serif names in green, red for under par and green for even or over, and
+   condensed capitals for column heads and numbers like the hand-hung cards on a course
+   leaderboard. Fonts are Libre Caslon Text and Barlow Condensed (both SIL Open Font
+   License). Colours, type and borders only: layout and motion are the shared defaults.
+   Birdie (--good) stays green and bogey (--bad) red, as in every theme.
+   ========================================================================= */
+:root[data-theme='clubhouse'] {
+  --bg: #f6f3ea;
+  --bg-2: #ebe7da;
+  --card: #ffffff;
+  --ink: #14291f;
+  --muted: #5c6a62;
+  --line: #dcdcd3;
+  --brand: #006747;
+  --brand-ink: #ffffff;
+  --brand-2: #1f6b48;
+  --accent: #e8b923;
+  --accent-soft: #fbf1cc;
+  --good: #00754a;
+  --bad: #c8102e;
+  --under: #c8102e;
+  --row-hi: #eef5f0;
+  --dim: 0.45;
+  --shadow: 0 1px 2px rgba(0, 50, 30, 0.06), 0 8px 22px -14px rgba(0, 50, 30, 0.22);
+  --head-font: 'Libre Caslon Text', Georgia, 'Times New Roman', serif;
+  --cond-font: 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', sans-serif;
+  --board-head: #2c6b4a;
+  --board-name: #1b5e3f;
+  --statusfill: #ffffff;
+  --nav-bg: #006747;
+  --nav-ink: rgba(255, 255, 255, 0.74);
+  --nav-on-bg: rgba(255, 255, 255, 0.2);
+  --nav-on-ink: #ffffff;
+  --nav-shadow: 0 10px 28px rgba(0, 50, 30, 0.32);
+  color-scheme: light;
+}
+
+/* A white header with a green rule under it, and the iPhone strip behind the clock to match. */
+:root[data-theme='clubhouse'] .topbar { background: #ffffff; color: var(--brand); border-bottom: 3px solid var(--brand); box-shadow: 0 2px 8px rgba(0, 50, 30, 0.08); }
+:root[data-theme='clubhouse'] .brand svg { color: var(--brand); }
+:root[data-theme='clubhouse'] #draftPicker,
+:root[data-theme='clubhouse'] .icon-btn { background: #ffffff; border-color: #b9cfc2; color: var(--brand); }
+:root[data-theme='clubhouse'] .tabs a.active { border-color: var(--brand); }
+
+/* Headings in the serif, in green. */
+:root[data-theme='clubhouse'] h1,
+:root[data-theme='clubhouse'] h2,
+:root[data-theme='clubhouse'] h3 { color: var(--board-name); letter-spacing: 0; }
+
+/* Boards: square-ish white panels with a thin frame. */
+:root[data-theme='clubhouse'] .card { border-radius: 6px; border-color: #d3d6cc; }
+:root[data-theme='clubhouse'] dialog { border-radius: 8px; }
+
+/* Column heads: condensed capitals, white on the course green, with ruled cells. */
+:root[data-theme='clubhouse'] th { font-family: var(--cond-font); font-size: 13px; font-weight: 600; letter-spacing: .07em; }
+:root[data-theme='clubhouse'] .card thead th { background: var(--board-head); color: #ffffff; border-bottom: 0; }
+:root[data-theme='clubhouse'] .card thead th + th { border-left: 1px solid rgba(255, 255, 255, 0.16); }
+:root[data-theme='clubhouse'] .standings thead th:first-child { background: #3f8a63; }
+/* Only a table at the very top of a board gets rounded corners; under a team's name plate it
+   runs straight on, with no notch between the two greens. */
+:root[data-theme='clubhouse'] .card > .table-wrap:first-child,
+:root[data-theme='clubhouse'] .card > table:first-child { border-radius: 6px 6px 0 0; }
+:root[data-theme='clubhouse'] .team-head + .table-wrap,
+:root[data-theme='clubhouse'] .team-head + table { border-radius: 0; margin-top: 0; }
+:root[data-theme='clubhouse'] .card tbody td + td { border-left: 1px solid #ecece6; }
+:root[data-theme='clubhouse'] .card tbody td { border-bottom-color: #e6e6df; }
+:root[data-theme='clubhouse'] .card thead th + th { border-left-color: #4d8466; }
+/* On a phone some first columns are hidden, and the next cell's divider would then sit alone
+   on the left edge as a white sliver. The first cell you can see gets no divider. */
+@media (max-width: 520px) {
+  :root[data-theme='clubhouse'] .card .hide-sm:first-child + th,
+  :root[data-theme='clubhouse'] .card .hide-sm:first-child + td { border-left: 0; }
+}
+@media (max-width: 640px) {
+  :root[data-theme='clubhouse'] .standings .hide-sm:first-child + th,
+  :root[data-theme='clubhouse'] .standings .hide-sm:first-child + td { border-left: 0; }
+}
+
+/* The standings read like the big board: positions in grey, names in green serif capitals,
+   scores in condensed numerals, red under par and green at or over it. */
+:root[data-theme='clubhouse'] .standings td.rank { font-family: var(--cond-font); font-weight: 600; font-size: 1.25rem; color: #6b6b6b; text-align: center; }
+:root[data-theme='clubhouse'] .standings td.mgr { font-family: var(--head-font); font-weight: 700; color: var(--board-name); text-transform: uppercase; letter-spacing: .02em; font-size: 14.5px; }
+:root[data-theme='clubhouse'] .standings td.mgr a.jump { border-bottom-color: #b9cfc2; }
+:root[data-theme='clubhouse'] .standings td.score { font-family: var(--cond-font); font-weight: 600; font-size: 1.55rem; color: var(--board-name); letter-spacing: 0; }
+:root[data-theme='clubhouse'] .standings td.score .under,
+:root[data-theme='clubhouse'] .standings td.score.under { color: var(--under); }
+:root[data-theme='clubhouse'] .wp b { font-family: var(--cond-font); font-size: 1.2rem; font-weight: 600; }
+:root[data-theme='clubhouse'] .standings tr.first td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+:root[data-theme='clubhouse'] .standings tr.mine td.mgr::after { background: var(--brand); color: #ffffff; font-family: var(--cond-font); letter-spacing: .08em; }
+
+/* Team cards: a green name plate on top, golfers in green serif. */
+:root[data-theme='clubhouse'] .team-head { background: var(--board-head); color: #ffffff; border-bottom: 0; border-radius: 5px 5px 0 0; }
+:root[data-theme='clubhouse'] .team-head h3.team-nm { color: #ffffff; text-transform: uppercase; letter-spacing: .02em; font-size: 1.1rem; }
+:root[data-theme='clubhouse'] .team-head .rk { color: #ffffff; font-family: var(--cond-font); font-weight: 600; }
+:root[data-theme='clubhouse'] .team-head .tot { font-family: var(--cond-font); font-weight: 600; font-size: 1.7rem; }
+:root[data-theme='clubhouse'] .team-head .under { color: #ffd2d2; }
+:root[data-theme='clubhouse'] .team-head .muted { color: rgba(255, 255, 255, 0.78); }
+:root[data-theme='clubhouse'] .team table td.g,
+:root[data-theme='clubhouse'] .g-link { font-family: var(--head-font); font-weight: 700; color: var(--board-name); }
+:root[data-theme='clubhouse'] .g-link:hover { color: var(--brand); }
+
+/* Draft board tiles read as hung name cards. */
+:root[data-theme='clubhouse'] .tb-tile { border-radius: 4px; }
+:root[data-theme='clubhouse'] .tb-tile.took { background: #ffffff; box-shadow: inset 3px 0 0 var(--mgr), inset 0 0 0 1px #d3d6cc; }
+:root[data-theme='clubhouse'] .tb-tile.took.mine { background: color-mix(in srgb, var(--mgr) 10%, #ffffff); }
+:root[data-theme='clubhouse'] .tb-tile.open { border-color: #c9ccc1; }
+:root[data-theme='clubhouse'] .tb-last { font-family: var(--head-font); font-weight: 700; color: var(--board-name); text-transform: uppercase; font-size: 11.5px; letter-spacing: .01em; }
+:root[data-theme='clubhouse'] .tb-pk,
+:root[data-theme='clubhouse'] .tb-rd { font-family: var(--cond-font); font-size: 12.5px; }
+:root[data-theme='clubhouse'] .tb-nm { font-family: var(--cond-font); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme='clubhouse'] .tb-on { color: #8a6a00; }
+
+/* On the clock: the course green, and the flag yellow when it is you. */
+:root[data-theme='clubhouse'] .clock { background: var(--brand); color: #ffffff; border-radius: 8px; }
+:root[data-theme='clubhouse'] .clock .big { font-family: var(--head-font); }
+:root[data-theme='clubhouse'] .clock.me { background: var(--accent); color: #17140a; }
+
+/* Controls: squarer, with the green as the selected state. */
+:root[data-theme='clubhouse'] .btn { border-radius: 5px; }
+:root[data-theme='clubhouse'] .btn.primary { background: var(--brand); border-color: var(--brand); }
+:root[data-theme='clubhouse'] .pill { border-radius: 4px; font-family: var(--cond-font); font-size: 13px; letter-spacing: .04em; }
+:root[data-theme='clubhouse'] .seg { border-radius: 5px; }
+:root[data-theme='clubhouse'] .seg button { font-family: var(--cond-font); font-size: 15px; letter-spacing: .05em; text-transform: uppercase; }
+:root[data-theme='clubhouse'] .seg button.on { background: var(--brand); color: #ffffff; }
+:root[data-theme='clubhouse'] .sc-tab.on { background: var(--brand); border-color: var(--brand); }
+:root[data-theme='clubhouse'] .seg2 button.on { background: var(--brand); color: #ffffff; }
+:root[data-theme='clubhouse'] .srow { color: var(--ink); }
+:root[data-theme='clubhouse'] .sheet h4 { font-family: var(--cond-font); font-size: 13px; color: var(--brand-2); }
+:root[data-theme='clubhouse'] .star.on { color: #b38600; }
+:root[data-theme='clubhouse'] .sheet::backdrop,
+:root[data-theme='clubhouse'] dialog::backdrop { background: rgba(10, 40, 25, 0.42); }

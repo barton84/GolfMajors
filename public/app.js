@@ -182,6 +182,7 @@ const THEMES = [
   { key: 'arena', label: 'Arena', bar: '#1b1040' },
   { key: 'midnight', label: 'Midnight', bar: '#000000' },
   { key: 'emerald', label: 'Emerald', bar: '#0b2e23' },
+  { key: 'clubhouse', label: 'Masters', bar: '#ffffff' },
 ];
 function applyTheme(t) {
   const pick = THEMES.find((x) => x.key === t) || THEMES[0];
@@ -473,7 +474,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.07.3';
+const APP_VERSION = '2026.12.07.7';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
