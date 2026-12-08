@@ -70,9 +70,19 @@ h3 { font-size: 1.05rem; }
    every theme. So a solid fixed strip the colour of the header sits there, exactly as tall as
    the status bar, and is nothing at all on a screen without one. */
 .statusfill {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 40; pointer-events: none;
+  position: fixed; top: 0; left: 0; right: 0; z-index: 40;
   height: env(safe-area-inset-top, 0px);
   background-color: var(--statusfill, var(--brand));
+}
+/* In Safari itself (not the home screen app) the status bar inset reads 0, so the strip above
+   was 0px tall and Safari fell back to the page background, the cream fade Eric still saw.
+   Safari only picks up a fixed strip that is full width and at least 6px tall, so on phones it
+   is never shorter than 8px. It is the header's own colour, so it sits invisibly on top of it.
+   It also no longer has pointer-events: none. Safari finds the strip by asking what is under the
+   top edge of the screen, the same way a tap does, and an element that ignores taps is never
+   found, so the strip was skipped even in the home screen app. */
+@media (max-width: 900px) {
+  .statusfill { height: max(env(safe-area-inset-top, 0px), 8px); }
 }
 :root[data-theme='arena'] { --statusfill: #1b1040; }
 :root[data-theme='arena'] .statusfill { background-image: linear-gradient(90deg, #1b1040, #2a1260); }
