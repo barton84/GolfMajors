@@ -204,6 +204,7 @@ const THEMES = [
   { key: 'midnight', label: 'Midnight', bar: '#000000' },
   { key: 'emerald', label: 'Emerald', bar: '#0b2e23' },
   { key: 'clubhouse', label: 'Masters', bar: '#ffffff' },
+  { key: 'mint', label: 'Mint', bar: '#0a0e17' },
 ];
 function applyTheme(t) {
   const pick = THEMES.find((x) => x.key === t) || THEMES[0];
@@ -226,6 +227,49 @@ $('#themeToggle').onclick = () => {
   applyTheme(THEMES[(i + 1) % THEMES.length].key);
 };
 try { const t = localStorage.getItem('theme'); applyTheme(t ? JSON.parse(t) : 'golf'); } catch { applyTheme('golf'); }
+
+// ---------- haptics ----------
+// A small buzz when a button is tapped. Android (Chrome, Samsung) has navigator.vibrate, so
+// it gets real patterns. Safari on iPhone has no vibrate at all; the one thing that buzzes
+// there is the native switch control (iOS 18 and later), which ticks the Taptic Engine when it
+// flips. So on an iPhone a hidden switch is flipped from inside the tap. It is one light tick,
+// whatever the kind, and Apple could stop it in a future iOS; nothing breaks if they do.
+// Phones only, and it can be turned off under Appearance in the More menu.
+const haptics = (() => {
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const PATTERN = { tap: 8, select: 6, success: [14, 70, 22], warn: [24, 50, 24] };
+  let lbl = null;
+  function iosTick() {
+    if (!lbl) {
+      lbl = document.createElement('label');
+      lbl.className = 'hap-sw';
+      lbl.setAttribute('aria-hidden', 'true');
+      const inp = document.createElement('input');
+      inp.type = 'checkbox'; inp.setAttribute('switch', ''); inp.tabIndex = -1;
+      lbl.appendChild(inp);
+      document.body.appendChild(lbl);
+    }
+    lbl.click();
+  }
+  const on = () => touch && store.get('haptics', true) !== false;
+  function buzz(kind = 'tap') {
+    if (!on()) return;
+    try {
+      if (typeof navigator.vibrate === 'function') navigator.vibrate(PATTERN[kind] || PATTERN.tap);
+      else iosTick();
+    } catch {}
+  }
+  // Every button, link button, tab, switch and reaction, from one listener. The hidden
+  // switch's own click comes back through here, which the label test skips.
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    if (!(t instanceof Element) || t.closest('.hap-sw')) return;
+    const hit = t.closest('button, .btn, a.srow, .bottomnav a, .tabs a, input[type=checkbox], [data-haptic]');
+    if (!hit || hit.disabled || hit.dataset.haptic === 'off') return;
+    buzz(hit.dataset.haptic || (hit.matches('input[type=checkbox], [data-theme-set], .seg button, .seg2 button') ? 'select' : 'tap'));
+  }, true);
+  return { buzz, supported: touch, on };
+})();
 
 // ---------- routing ----------
 let index = { currentId: null, drafts: [] };
@@ -648,7 +692,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.07.10';
+const APP_VERSION = '2026.12.08';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -712,6 +756,7 @@ addEventListener('resize', refreshSheet);
 // Dragging moves the panel with your finger. On release it goes by how fast you were moving:
 // a quick flick carries it on to the next rest in that direction, a slow drag settles on the
 // nearest one, the way the app's other sheets feel.
+let sheetTouchOff = null;
 function makeSheetDraggable(el, grab) {
   const FLICK = 0.3;   // px per ms
   let startY = 0, startH = 0, samples = [];
@@ -796,18 +841,26 @@ function makeSheetDraggable(el, grab) {
   grab.addEventListener('pointerup', up);
   grab.addEventListener('pointercancel', up);
 
-  // The rest of the panel, the filters and the list, can move it too. Pulling down on a list
-  // that is already at its top lowers the panel; pushing up while the panel is not at full
-  // raises it first, and only then does the list scroll. Touch events here rather than pointer
+  // The rest of the panel can move it too. The filters strip drags it either way. In the list,
+  // pushing up always scrolls the list, at whatever height the panel is resting, and pulling down
+  // on a list that is already at its top lowers the panel. Touch events here rather than pointer
   // ones, because only a touchmove can stop the list scrolling once the finger is down.
-  let tY = 0, tX = 0, mode = null;
+  // Move and end are heard on the document, not the panel: the list redraws itself on every
+  // poll, and a touch whose row was swapped out mid-drag never reported back here, which left
+  // the panel stuck to the finger. Any touch that did not start in the panel is ignored.
+  let tY = 0, tX = 0, mode = 'off';
+  sheetTouchOff?.abort();                 // the last visit to the room's listeners
+  sheetTouchOff = new AbortController();
+  const signal = sheetTouchOff.signal;
+  // If the last touch somehow never reported its end, settle the panel before the next one.
+  document.addEventListener('touchstart', () => { if (mode === 'sheet') finish(); mode = 'off'; }, { capture: true, passive: true, signal });
   el.addEventListener('touchstart', (e) => {
     mode = null;
     if (e.touches.length !== 1 || grab.contains(e.target)) { mode = 'off'; return; }
     tY = e.touches[0].clientY; tX = e.touches[0].clientX;
   }, { passive: true });
-  el.addEventListener('touchmove', (e) => {
-    if (mode === 'off') return;
+  document.addEventListener('touchmove', (e) => {
+    if (mode === 'off' || !$('#dsheet')) return;
     const t = e.touches[0];
     if (!mode) {
       const dy = t.clientY - tY, dx = t.clientX - tX;
@@ -815,19 +868,18 @@ function makeSheetDraggable(el, grab) {
       if (Math.abs(dx) > Math.abs(dy) || e.target.closest('input')) { mode = 'off'; return; }
       const list = e.target.closest('.list');
       const atTop = !list || list.scrollTop <= 0;
-      const atFull = sheetAt === STOP_COUNT - 1 && curH() >= sheetStops()[STOP_COUNT - 1] - 4;
-      if (!list || (dy > 0 && atTop) || (dy < 0 && !atFull)) { mode = 'sheet'; begin(tY); }
+      if (!list || (dy > 0 && atTop)) { mode = 'sheet'; begin(tY); }
       else { mode = 'off'; return; }
     }
     if (e.cancelable) e.preventDefault();
     move(t.clientY);
-  }, { passive: false });
+  }, { passive: false, signal });
   const tEnd = () => {
     if (mode === 'sheet') { swallowClick(); finish(); }
-    mode = null;
+    mode = 'off';
   };
-  el.addEventListener('touchend', tEnd);
-  el.addEventListener('touchcancel', tEnd);
+  document.addEventListener('touchend', tEnd, { signal });
+  document.addEventListener('touchcancel', tEnd, { signal });
 }
 
 // The draft board pans like a grid: a drag goes across or down, never on the diagonal. The
@@ -1561,6 +1613,40 @@ function renderDraftRoom(draft) {
     const c = state.onClock;
     const key = liveDraft && c ? `${c.round}:${c.managerId}` : '';
     if (el && key && key !== followed) { followed = key; centreOnClock(el); }
+    // A golfer landing on the board gets a burst, for everyone in the room, so a pick made
+    // while you were looking at the player list still catches your eye. Not on first load.
+    const top = state.picks.length ? state.picks[state.picks.length - 1].n : 0;
+    if (el && landedUpTo !== null && top > landedUpTo) {
+      const fresh = state.picks.filter((p) => p.n > landedUpTo).slice(-3);
+      requestAnimationFrame(() => fresh.forEach((p, i) => setTimeout(() => landBurst(el, p.n), i * 220)));
+    }
+    landedUpTo = top;
+  }
+  let landedUpTo = null;
+  function landBurst(box, n) {
+    const tile = box.querySelector(`.tb-tile.took[data-n="${n}"]`);
+    if (!tile) return;
+    tile.classList.remove('landed'); void tile.offsetWidth; tile.classList.add('landed');
+    tile.addEventListener('animationend', (e) => { if (e.animationName === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'tbflash' : 'tbglow')) tile.classList.remove('landed'); });
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // The ring and sparks sit in their own layer over the page, because the board clips
+    // anything that spills out of a tile. Skipped if the tile is out of sight or under the panel.
+    const r = tile.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    const sheet = $('#dsheet')?.getBoundingClientRect();
+    const floor = Math.min(b.bottom, sheet && sheet.top > b.top ? sheet.top : Infinity);
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    if (cx < b.left || cx > b.right || cy < b.top || cy > floor) return;
+    const fx = document.createElement('div');
+    fx.className = 'land-fx';
+    fx.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;--mgr:${getComputedStyle(tile).getPropertyValue('--mgr')}`;
+    let sparks = '';
+    for (let i = 0; i < 16; i++) sparks += `<i style="--a:${i * 22.5 + (i % 2 ? 8 : 0)}deg;--d:${i % 2 ? 30 : 52}px"></i>`;
+    fx.innerHTML = `<b class="lf-ring"></b><b class="lf-ring two"></b>${sparks}`;
+    document.body.appendChild(fx);
+    // Gone when the slower ring finishes (timed by the animation, not a clock).
+    fx.querySelector('.lf-ring.two').addEventListener('animationend', () => fx.remove());
+    setTimeout(() => fx.remove(), 8000);
   }
   // Centre the tile that is up, by moving this one scroller. Nothing else on the page moves.
   // On a phone the panel floats over the board, so only the strip above it counts as visible.
@@ -1629,8 +1715,46 @@ function renderDraftRoom(draft) {
     if (!ok) return;
     await guard(async () => {
       state = await api('POST', `/draft/${state.id}/pick`, { managerId: m?.managerId || c.managerId, pin: m?.pin, golferKey: key });
-      toast(`${g.name} drafted`);
       drawAll();
+      const mine = state.picks.find((p) => p.key === key);
+      if (!mine) return toast(`${g.name} drafted`);
+      haptics.buzz('success');
+      showTakeBack(mine, asAdmin);
+    });
+  }
+
+  // The second step after Draft: a bar that says the golfer is yours, with a 5 second Undo
+  // in case the thumb slipped. It goes once the time is up or the next pick lands. Your own
+  // pick is taken back with your PIN; a pick the admin made for someone else uses the admin undo.
+  const TAKE_BACK_SECS = 5;
+  function showTakeBack(p, asAdmin) {
+    document.querySelector('.pickbar')?.remove();
+    const bar = document.createElement('div');
+    bar.className = 'pickbar';
+    bar.setAttribute('role', 'status');
+    const who = asAdmin ? `${esc(mgrName(state, p.managerId))} drafts` : 'You drafted';
+    bar.innerHTML = `<span class="pb-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+      <span class="pb-txt"><span class="pb-k">${who}</span><b>${esc(p.name)}</b><span class="pb-sub">Round ${p.round}, pick ${p.n}</span></span>
+      <button class="pb-undo" type="button" data-haptic="warn">Undo<span class="pb-sec">${TAKE_BACK_SECS}</span></button>
+      <span class="pb-time" style="animation-duration:${TAKE_BACK_SECS}s"></span>`;
+    document.body.appendChild(bar);
+    requestAnimationFrame(() => bar.classList.add('in'));
+    const started = Date.now();
+    const close = () => { clearInterval(tick); bar.classList.remove('in'); bar.classList.add('out'); setTimeout(() => bar.remove(), 260); };
+    const tick = setInterval(() => {
+      const left = TAKE_BACK_SECS - Math.floor((Date.now() - started) / 1000);
+      // Gone once time is up, the board has moved on, or the room was left.
+      if (left <= 0 || !document.body.contains(bar) || state.picks.at(-1)?.n !== p.n || !location.hash.includes('/room')) return close();
+      bar.querySelector('.pb-sec').textContent = left;
+    }, 250);
+    bar.querySelector('.pb-undo').onclick = () => guard(async () => {
+      bar.querySelector('.pb-undo').disabled = true;
+      try {
+        if (asAdmin) state = await api('POST', `/admin/draft/${state.id}/undo`);
+        else { const m = me(state); state = await api('POST', `/draft/${state.id}/take-back`, { managerId: p.managerId, pin: m?.pin, n: p.n }); }
+      } finally { close(); }
+      drawAll();
+      toast(asAdmin ? `${p.name} is back in the pool` : `${p.name} is back in the pool. You're still on the clock.`, 3200);
     });
   }
 
@@ -1641,7 +1765,11 @@ function renderDraftRoom(draft) {
       const here = me(state)?.managerId;
       const d = await api('GET', `/draft/${state.id}${here ? `?here=${encodeURIComponent(here)}` : ''}`);
       const sig = `${d.updatedAt}|${d.picks.length}|${d.status}|${(d.present || []).join(',')}`;
-      if (sig !== lastSig) { lastSig = sig; state = d; drawAll(); }
+      if (sig !== lastSig) {
+        // A nudge when the clock comes round to you (Android; an iPhone only buzzes on a tap).
+        if (here && d.onClock?.managerId === here && state.onClock?.managerId !== here) haptics.buzz('warn');
+        lastSig = sig; state = d; drawAll();
+      }
     } catch {}
   }, 2500);
 }
@@ -2247,6 +2375,7 @@ const ROOM_ICON = {
 };
 
 const SHEET_ICON = {
+  haptic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.5 8.5v7M19.5 8.5v7M2 10.5v3M22 10.5v3"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>',
   rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   winners: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 5.5H5.5A2.5 2.5 0 0 0 8 10M16 5.5h2.5A2.5 2.5 0 0 1 16 10"/><path d="M12 13v3M9 20h6M10.5 16h3l.5 4h-4z"/></svg>',
@@ -2389,6 +2518,8 @@ function showMore(draft) {
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
       <span class="seg2">${THEMES.map((t) => `<button data-theme-set="${t.key}" class="${theme === t.key ? 'on' : ''}">${t.label}</button>`).join('')}</span></div>
+    ${haptics.supported ? `<label class="srow"><span class="ic">${SHEET_ICON.haptic}</span>Vibrate on tap
+      <input type="checkbox" role="switch" id="hapticsOn" style="margin-left:auto" ${haptics.on() ? 'checked' : ''} /></label>` : ''}
     <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>
     <p class="sheet-ver">App Version ${APP_VERSION}</p>`;
   openBottomSheet(m);
@@ -2398,6 +2529,7 @@ function showMore(draft) {
     applyTheme(b.dataset.themeSet);
     $$('[data-theme-set]', m).forEach((x) => x.classList.toggle('on', x === b));
   }));
+  if ($('#hapticsOn', m)) $('#hapticsOn', m).onchange = (e) => { store.set('haptics', e.target.checked); if (e.target.checked) haptics.buzz('success'); };
   if ($('#sheetSwitch')) $('#sheetSwitch').onclick = () => { forgetMe(draft.id); m.close(); route(); };
   if ($('#sheetLogin')) $('#sheetLogin').onclick = () => { m.close(); identify(draft).then(() => route()); };
   m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };

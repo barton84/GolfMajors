@@ -924,6 +924,8 @@ ol.tight li { line-height: 1.45; }
 /* Three themes make the Appearance row crowded on a narrow phone, so it drops to its own line. */
 .srow:has(.seg2) { flex-wrap: wrap; }
 @media (max-width: 420px) { .seg2 { margin-left: 0; width: 100%; } .seg2 button { flex: 1; } }
+/* Six themes don't fit on one line of a phone, so the picker becomes two rows of three. */
+@media (max-width: 520px) { .srow .seg2 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-left: 0; width: 100%; } .srow .seg2 button { padding: 7px 4px; } }
 /* In Midnight the card and the group background are the same colour, so the picker needs its own. */
 :root[data-theme='midnight'] .seg2 { background: var(--fill); }
 :root[data-theme='midnight'] .seg2 button.on { background: #636366; color: #fff; }
@@ -1528,3 +1530,167 @@ a.st-who b { text-decoration: underline; text-decoration-style: dotted; text-dec
 .pf-rec.down { color: var(--bad); }
 @media (max-width: 520px) { .prof-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .prof-tiles.sm { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tb-tile.took:has(.tb-rx) .tb-tee { padding-right: 40px; }
+
+/* =========================================================================
+   MINT (key 'mint')
+   From Eric's palette card: Midnight #0A0E17 for about 60% (page, header, cards a shade
+   lifted), Frost #DCE3EE for about 30% (text, the tab bar, plain buttons, the On the clock
+   banner) and Mint #45F0AE for the loud 10% (primary buttons, the selected tab, birdies, your
+   own turn). One font, Geist. Colours and type only: layout and motion are the shared defaults.
+   Birdie (--good) is the mint and bogey (--bad) a coral, as the rule is in every theme.
+   ========================================================================= */
+:root[data-theme='mint'] {
+  --midnight: #0a0e17;
+  --frost: #dce3ee;
+  --mint: #45f0ae;
+  --bg: #0a0e17;
+  --bg-2: #151c2a;
+  --card: #111725;
+  --ink: #dce3ee;
+  --muted: #8a96aa;
+  --line: #222b3c;
+  --brand: #45f0ae;
+  --brand-ink: #0a0e17;
+  --brand-2: #45f0ae;
+  --accent: #45f0ae;
+  --accent-soft: rgba(69, 240, 174, 0.14);
+  --good: #45f0ae;
+  --bad: #ff6b6b;
+  --under: #ff6b6b;
+  --row-hi: rgba(69, 240, 174, 0.08);
+  --dim: 0.42;
+  --shadow: 0 1px 0 rgba(220, 227, 238, 0.04) inset, 0 12px 30px -16px rgba(0, 0, 0, 0.8);
+  --fill: rgba(220, 227, 238, 0.08);
+  --head-font: 'Geist', 'Inter', system-ui, sans-serif;
+  --statusfill: #0a0e17;
+  --nav-bg: rgba(220, 227, 238, 0.94);
+  --nav-ink: #4a5468;
+  --nav-on-bg: #0a0e17;
+  --nav-on-ink: #45f0ae;
+  --nav-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  color-scheme: dark;
+}
+:root[data-theme='mint'] body { font-family: 'Geist', 'Inter', system-ui, sans-serif; letter-spacing: -0.005em; }
+:root[data-theme='mint'] h1, :root[data-theme='mint'] h2, :root[data-theme='mint'] h3 { font-weight: 600; letter-spacing: -0.025em; }
+:root[data-theme='mint'] table, :root[data-theme='mint'] .tot, :root[data-theme='mint'] .score { font-variant-numeric: tabular-nums; }
+:root[data-theme='mint'] th { color: #7f8ba0; letter-spacing: .08em; }
+:where(:root[data-theme='mint']) a { color: var(--frost); text-decoration-color: rgba(69, 240, 174, 0.5); }
+/* Header: Midnight, with a hairline and the mint flag. */
+:root[data-theme='mint'] .topbar { background: var(--midnight); color: var(--frost); border-bottom: 1px solid var(--line); box-shadow: none; }
+:root[data-theme='mint'] .brand svg { color: var(--mint); }
+:root[data-theme='mint'] #draftPicker,
+:root[data-theme='mint'] .icon-btn { background: var(--fill); border-color: var(--line); color: var(--frost); }
+:root[data-theme='mint'] #draftPicker option { color: #0a0e17; }
+:root[data-theme='mint'] .tabs a.active { border-color: var(--mint); color: #fff; }
+:root[data-theme='mint'] .card { border-color: var(--line); border-radius: 16px; }
+:root[data-theme='mint'] dialog { border-radius: 18px; }
+/* Buttons: mint for the one action, frost pills for the rest. */
+:root[data-theme='mint'] .btn { border-radius: 999px; }
+:root[data-theme='mint'] .btn.primary,
+:root[data-theme='mint'] .btn.accent { background: var(--mint); border-color: var(--mint); color: var(--midnight); box-shadow: 0 0 18px -6px rgba(69, 240, 174, 0.7); }
+:root[data-theme='mint'] .btn:not(.primary):not(.accent):not(.danger) { background: var(--fill); border-color: transparent; color: var(--frost); }
+:root[data-theme='mint'] .btn:hover { border-color: rgba(69, 240, 174, 0.5); }
+:root[data-theme='mint'] .badge { background: var(--mint); color: var(--midnight); }
+:root[data-theme='mint'] .pill { background: var(--fill); color: var(--frost); }
+:root[data-theme='mint'] .pill.live, :root[data-theme='mint'] .pill.good { background: var(--accent-soft); color: var(--mint); }
+:root[data-theme='mint'] .seg { border-color: var(--line); }
+:root[data-theme='mint'] .seg button { background: transparent; }
+:root[data-theme='mint'] .seg button + button { border-left-color: var(--line); }
+:root[data-theme='mint'] .seg button.on { background: var(--frost); color: var(--midnight); }
+:root[data-theme='mint'] .seg2 { background: var(--fill); }
+:root[data-theme='mint'] .seg2 button.on { background: var(--frost); color: var(--midnight); }
+:root[data-theme='mint'] .sc-tab.on { background: var(--frost); border-color: var(--frost); color: var(--midnight); }
+/* On the clock: a frost card when it is someone else, mint when it is you. */
+:root[data-theme='mint'] .clock { background: var(--frost); color: var(--midnight); }
+:root[data-theme='mint'] .clock .muted { color: #4a5567; }
+:root[data-theme='mint'] .clock .btn.accent,
+:root[data-theme='mint'] .clock .btn:not(.primary):not(.accent):not(.danger) { background: var(--midnight); color: var(--frost); border-color: transparent; box-shadow: none; }
+:root[data-theme='mint'] .clock.me { background: var(--mint); color: var(--midnight); }
+:root[data-theme='mint'] .clock.me .btn.accent { background: var(--midnight); color: var(--mint); }
+:root[data-theme='mint'] .standings tr.mine td.mgr::after { background: var(--mint); color: var(--midnight); }
+:root[data-theme='mint'] .tb-tile.open { border-color: #2a3448; }
+:root[data-theme='mint'] .star.on { color: var(--mint); }
+:root[data-theme='mint'] .sheet { box-shadow: 0 -10px 44px rgba(0, 0, 0, 0.75); border-top: 1px solid var(--line); }
+:root[data-theme='mint'] .sheet::backdrop,
+:root[data-theme='mint'] dialog::backdrop { background: rgba(4, 6, 11, 0.6); }
+:root[data-theme='mint'] .toast { background: var(--frost); color: var(--midnight); border-radius: 16px; }
+:root[data-theme='mint'] .champ-cup { color: var(--midnight); }
+:root[data-theme='mint'] .champ-k { color: var(--mint); }
+
+/* The hidden switch that makes an iPhone tick on a tap (see haptics in app.js). Kept in the
+   page, but off screen and invisible, because Safari skips a control that isn't rendered. */
+.hap-sw { position: fixed; left: -100px; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+
+/* After Draft: the "you drafted" bar with a 10 second Undo, over the players sheet. */
+.pickbar {
+  position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); z-index: 120;
+  max-width: 480px; margin: 0 auto; overflow: hidden;
+  display: flex; align-items: center; gap: 12px; padding: 12px 12px 14px 14px; border-radius: 18px;
+  background: var(--ink); color: var(--bg); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
+  transform: translateY(130%); opacity: 0;
+  transition: transform .38s cubic-bezier(.32,.72,0,1), opacity .2s ease;
+}
+.pickbar.in { transform: none; opacity: 1; }
+.pickbar.out { transform: translateY(130%); opacity: 0; transition-duration: .24s; }
+.pb-ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--good); color: #fff; }
+.pb-ic svg { width: 19px; height: 19px; }
+.pickbar.in .pb-ic { animation: pbpop .42s cubic-bezier(.3,1.6,.5,1) .1s both; }
+@keyframes pbpop { from { transform: scale(.4); } to { transform: none; } }
+.pb-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.pb-k { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; opacity: .65; }
+.pb-txt b { font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-sub { font-size: 12.5px; opacity: .65; }
+.pb-undo {
+  flex: none; font: inherit; font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; gap: 7px;
+  padding: 9px 12px 9px 15px; border-radius: 999px; border: 0; cursor: pointer;
+  background: color-mix(in srgb, var(--bg) 16%, transparent); color: inherit;
+}
+.pb-sec { min-width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--bg) 22%, transparent); }
+.pb-undo:disabled { opacity: .5; }
+.pb-time { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--good); transform-origin: left; animation: pbtime linear forwards; }
+@keyframes pbtime { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .pickbar, .pickbar.in .pb-ic { transition: none; animation: none; } }
+:root[data-theme='mint'] .pb-ic { color: var(--midnight); }
+:root[data-theme='clubhouse'] .pickbar { background: var(--brand); color: #fff; }
+:root[data-theme='clubhouse'] .pb-undo, :root[data-theme='clubhouse'] .pb-sec { background: rgba(255,255,255,.18); }
+:root[data-theme='clubhouse'] .pb-ic, :root[data-theme='clubhouse'] .pb-time { background: var(--accent); color: #17140a; }
+
+/* A golfer landing on the draft board: the tile drops in with a flash in the manager's colour,
+   a ring and sparks burst out from it (in .land-fx, a layer over the page), and the tile keeps
+   a glow for a couple of seconds so someone glancing up from the player list still sees it. */
+.tb-tile.took.landed { animation: tbland .85s cubic-bezier(.2,1.5,.4,1) both, tbglow 2.8s ease-out both; position: relative; z-index: 2; }
+.tb-tile.took.landed::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--mgr) 75%, #fff), transparent 80%);
+  animation: tbflash 1.1s ease-out both;
+}
+@keyframes tbland {
+  0% { transform: scale(1.5); opacity: 0; }
+  40% { transform: scale(.92); opacity: 1; }
+  65% { transform: scale(1.06); }
+  100% { transform: none; }
+}
+@keyframes tbglow {
+  from { box-shadow: inset 3px 0 0 var(--mgr), 0 0 0 2px var(--mgr), 0 0 26px 4px color-mix(in srgb, var(--mgr) 80%, transparent); }
+  70% { box-shadow: inset 3px 0 0 var(--mgr), 0 0 0 2px var(--mgr), 0 0 16px 0 color-mix(in srgb, var(--mgr) 50%, transparent); }
+}
+@keyframes tbflash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.land-fx { position: fixed; z-index: 15; pointer-events: none; }
+.land-fx .lf-ring {
+  position: absolute; inset: 0; border-radius: 14px; border: 3px solid var(--mgr);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--mgr) 60%, transparent);
+  animation: lfring 1s cubic-bezier(.2,.7,.3,1) .1s both;
+}
+.land-fx .lf-ring.two { border-width: 2px; animation-delay: .3s; animation-duration: 1.15s; }
+@keyframes lfring { 0% { transform: scale(.9); opacity: 1; } 100% { transform: scale(1.9, 2.4); opacity: 0; } }
+.land-fx i {
+  position: absolute; left: 50%; top: 50%; width: 9px; height: 9px; margin: -4.5px; border-radius: 50%;
+  background: var(--mgr); box-shadow: 0 0 8px var(--mgr);
+  animation: lfspark 1.05s cubic-bezier(.12,.8,.3,1) .08s both;
+}
+.land-fx i:nth-child(odd) { width: 6px; height: 6px; margin: -3px; background: color-mix(in srgb, var(--mgr) 50%, #fff); }
+@keyframes lfspark {
+  0% { transform: rotate(var(--a)) translateX(24px) scale(1.2); opacity: 1; }
+  100% { transform: rotate(var(--a)) translateX(calc(var(--d) + 44px)) scale(.15); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .tb-tile.took.landed, .tb-tile.took.landed::after { animation: tbflash .6s ease-out both; } }
