@@ -254,46 +254,89 @@ $('#themeToggle').onclick = () => {
 try { const t = localStorage.getItem('theme'); applyTheme(t ? JSON.parse(t) : 'golf'); } catch { applyTheme('golf'); }
 
 // ---------- haptics ----------
-// A small buzz when a button is tapped. Android (Chrome, Samsung) has navigator.vibrate, so
-// it gets real patterns. Safari on iPhone has no vibrate at all; the one thing that buzzes
-// there is the native switch control (iOS 18 and later), which ticks the Taptic Engine when it
-// flips. So on an iPhone a hidden switch is flipped from inside the tap. It is one light tick,
-// whatever the kind, and Apple could stop it in a future iOS; nothing breaks if they do.
-// Phones only, and it can be turned off under Appearance in the More menu.
+// A small buzz when a button is tapped. Android (Chrome, Samsung) has navigator.vibrate, so it
+// gets real patterns. Safari on iPhone has no vibrate at all; the one thing that buzzes there is
+// the native switch control, which ticks the Taptic Engine when it flips. Up to iOS 26.4 a hidden
+// switch could be flipped from code. Apple closed that in iOS 26.5: now only a real finger on the
+// switch (or on a <label> tied to it) ticks. So on an iPhone every tappable thing gets a
+// transparent label laid over it, tied to one hidden switch. Your tap lands on the label, the
+// switch flips and ticks, and straight away, inside the same tap, the button underneath is
+// clicked for real, so it does exactly what it always did. Phones only, and it can be turned
+// off under Account > Preferences.
 const haptics = (() => {
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  // localStorage hapForce lets a desktop test browser run the iPhone path.
+  const ios = touch && (typeof navigator.vibrate !== 'function' || !!store.get('hapForce'));
   const PATTERN = { tap: 8, select: 6, success: [14, 70, 22], warn: [24, 50, 24] };
-  let lbl = null;
-  function iosTick() {
-    if (!lbl) {
-      lbl = document.createElement('label');
-      lbl.className = 'hap-sw';
-      lbl.setAttribute('aria-hidden', 'true');
-      const inp = document.createElement('input');
-      inp.type = 'checkbox'; inp.setAttribute('switch', ''); inp.tabIndex = -1;
-      lbl.appendChild(inp);
-      document.body.appendChild(lbl);
-    }
-    lbl.click();
-  }
   const on = () => touch && store.get('haptics', true) !== false;
   function buzz(kind = 'tap') {
-    if (!on()) return;
-    try {
-      if (typeof navigator.vibrate === 'function') navigator.vibrate(PATTERN[kind] || PATTERN.tap);
-      else iosTick();
-    } catch {}
+    if (!on() || ios) return;      // an iPhone only ticks from a finger, see below
+    try { navigator.vibrate(PATTERN[kind] || PATTERN.tap); } catch {}
   }
-  // Every button, link button, tab, switch and reaction, from one listener. The hidden
-  // switch's own click comes back through here, which the label test skips.
+  // Every button, link button, tab and reaction. Android buzzes from this one listener.
+  const TAPPABLE = 'button, .btn, a.srow, a.me-row, .bottomnav a, .tabs a, a.rs, .me-btn, summary, [data-haptic]';
+  if (!ios) {
+    document.addEventListener('click', (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      const hit = t.closest(`${TAPPABLE}, input[type=checkbox]`);
+      if (!hit || hit.disabled || hit.dataset.haptic === 'off') return;
+      buzz(hit.dataset.haptic || (hit.matches('input[type=checkbox], [data-theme-set], .seg button, .seg2 button') ? 'select' : 'tap'));
+    }, true);
+    return { buzz, supported: touch, on, refresh() {} };
+  }
+
+  // ----- iPhone -----
+  let sw = null;
+  let pending = null;      // the button whose label was just tapped
+  const ensureSwitch = () => {
+    if (sw) return;
+    // Full size and with its native look: a squashed or restyled switch doesn't tick.
+    sw = document.createElement('input');
+    sw.type = 'checkbox'; sw.setAttribute('switch', ''); sw.id = 'hapSw'; sw.className = 'hap-sw';
+    sw.tabIndex = -1; sw.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(sw);
+    // The switch has flipped (and ticked). Now press the real button, still inside the tap, so
+    // anything that needs a tap (share sheet, file picker, notifications) is still allowed.
+    sw.addEventListener('change', () => { const h = pending; pending = null; if (h && h.isConnected) h.click(); });
+  };
+  const wants = (el) => el instanceof Element && el.matches(TAPPABLE) && !el.disabled
+    && el.dataset.haptic !== 'off' && !el.closest('label, .hap-sw, select, .tb-wrap');
+  function cover(root) {
+    if (!on()) return;
+    const els = root.matches?.(TAPPABLE) ? [root, ...root.querySelectorAll(TAPPABLE)] : [...root.querySelectorAll(TAPPABLE)];
+    for (const el of els) {
+      if (!wants(el) || el.querySelector(':scope > .hap-ov')) continue;
+      ensureSwitch();
+      const l = document.createElement('label');
+      l.className = 'hap-ov'; l.htmlFor = 'hapSw'; l.setAttribute('aria-hidden', 'true');
+      el.prepend(l);      // first, so a button inside this one still sits on top of it
+      if (getComputedStyle(el).position === 'static') el.classList.add('hap-rel');
+    }
+  }
+  function refresh() {
+    if (on()) cover(document.body);
+    else $$('.hap-ov').forEach((l) => l.remove());
+  }
+  // The app redraws most of the page as it polls, so new buttons are covered as they arrive.
+  new MutationObserver((list) => {
+    if (!on()) return;
+    for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1 && !n.classList.contains('hap-ov')) cover(n);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  // A tap on a label: keep it away from the page's own click handlers (the button gets a clean
+  // click of its own in a moment) and let the label flip the switch.
   document.addEventListener('click', (e) => {
-    const t = e.target;
-    if (!(t instanceof Element) || t.closest('.hap-sw')) return;
-    const hit = t.closest('button, .btn, a.srow, .bottomnav a, .tabs a, input[type=checkbox], [data-haptic]');
-    if (!hit || hit.disabled || hit.dataset.haptic === 'off') return;
-    buzz(hit.dataset.haptic || (hit.matches('input[type=checkbox], [data-theme-set], .seg button, .seg2 button') ? 'select' : 'tap'));
+    const l = e.target instanceof Element && e.target.closest('.hap-ov');
+    if (!l) return;
+    e.stopImmediatePropagation();
+    const host = l.parentElement;
+    if (host.disabled) { e.preventDefault(); return; }
+    pending = host;
+    // If the switch somehow didn't flip, the button still gets its click.
+    setTimeout(() => { if (pending === host) { pending = null; host.click(); } }, 0);
   }, true);
-  return { buzz, supported: touch, on };
+  if (document.body) refresh(); else addEventListener('DOMContentLoaded', refresh);
+  return { buzz, supported: touch, on, refresh };
 })();
 
 // ---------- routing ----------
@@ -355,7 +398,7 @@ const NAV_ICON = {
   field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
 };
-const MORE_VIEWS = ['rules', 'history', 'stats', 'admin'];
+const MORE_VIEWS = ['rules', 'history', 'stats', 'schedule', 'admin'];
 
 // Park the pill over whichever tab is active. Measured rather than calculated, so it stays
 // right whatever the tab count or the phone width.
@@ -435,6 +478,7 @@ function setTabs(draft, active) {
   }
   // Home is the logo now, and Past Winners lives inside Stats.
   links.push(['stats', recordsHref(), 'Stats']);
+  links.push(['schedule', '#/schedule', 'Schedule']);
   links.push(['admin', '#/admin', 'Admin']);
   const tabOn = active === 'history' ? 'stats' : active;
   t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === tabOn ? 'active' : ''}">${label}</a>`).join('');
@@ -504,6 +548,7 @@ async function route() {
       return go(`#/d/${stub.id}/account`, true);
     }
     if (parts[0] === 'history') { recordsLast = '#/history'; const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
+    if (parts[0] === 'schedule') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'schedule'); return renderSchedule(); }
     if (parts[0] === 'stats') { recordsLast = '#/stats'; const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderStats(); }
     if (parts[0] === 'admin') {
       const stub = await currentDraftStub();
@@ -660,9 +705,88 @@ async function showPlayerCard(key, name) {
   if (go2) go2.onclick = () => m.close();
 }
 
+// ---- PGA Tour schedule (from ESPN, through /api/schedule) ----
+let scheduleCache = null;
+async function loadSchedule() {
+  if (scheduleCache && Date.now() - scheduleCache.got < 30 * 60_000) return scheduleCache.data;
+  try {
+    const data = await api('GET', '/schedule');
+    scheduleCache = { got: Date.now(), data };
+    return data;
+  } catch { return null; }
+}
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const schedDate = (s) => new Date(`${s}T12:00:00`);
+function schedRange(e) {
+  const a = schedDate(e.start), b = schedDate(e.end);
+  const m = (d) => d.toLocaleDateString([], { month: 'short' });
+  if (e.start === e.end) return `${m(a)} ${a.getDate()}`;
+  return a.getMonth() === b.getMonth() ? `${m(a)} ${a.getDate()} to ${b.getDate()}` : `${m(a)} ${a.getDate()} to ${m(b)} ${b.getDate()}`;
+}
+// "Live now", "This week" or "Next week" (nothing further out), counted from today's date on this phone.
+function schedWhen(e, today = ymd(new Date())) {
+  if (e.state === 'in' || (e.start <= today && e.end >= today)) return { k: 'live', t: 'Live now' };
+  const days = Math.round((schedDate(e.start) - schedDate(today)) / 86_400_000);
+  if (days <= 6) return { k: 'soon', t: days <= 1 ? (days === 1 ? 'Tomorrow' : 'Today') : 'This week' };
+  if (days <= 13) return { k: 'soon', t: 'Next week' };
+  return { k: '', t: '' };
+}
+function schedRow(e, { compact = false } = {}) {
+  const w = schedWhen(e);
+  const a = schedDate(e.start);
+  const tag = e.major ? '<span class="sc-tag major">Major</span>' : e.players ? '<span class="sc-tag players">Players</span>' : '';
+  return `<a class="sc-row${e.major ? ' is-major' : ''}${w.k === 'live' ? ' is-live' : ''}" href="${esc(e.link)}" target="_blank" rel="noopener">
+      <span class="sc-date"><b>${a.getDate()}</b><span>${a.toLocaleDateString([], { month: 'short' })}</span></span>
+      <span class="sc-main"><span class="sc-name">${esc(e.name)}</span>
+        <span class="sc-sub">${tag}${esc(schedRange(e))}${e.tv && !compact ? ` &middot; ${esc(e.tv.replace(/\//g, ', '))}` : ''}</span></span>
+      ${w.t ? `<span class="sc-when ${w.k}">${esc(w.t)}</span>` : ''}
+    </a>`;
+}
+function scheduleHomeCard(sched) {
+  const list = sched?.events || [];
+  if (!list.length) return '';
+  const today = ymd(new Date());
+  const next = list.filter((e) => e.end >= today).slice(0, 3);
+  if (!next.length) return '';
+  return `<section class="card sc-card">
+      <div class="sc-head"><span class="home-k">Coming up on Tour</span><a href="#/schedule" class="small">See full schedule &rsaquo;</a></div>
+      <div class="sc-list">${next.map((e) => schedRow(e, { compact: true })).join('')}</div>
+    </section>`;
+}
+async function renderSchedule() {
+  app.innerHTML = `<div class="stack sched">${skeleton(8)}</div>`;
+  const sched = await loadSchedule();
+  if (!$('.sched')) return;
+  const today = ymd(new Date());
+  const list = (sched?.events || []).filter((e) => e.end >= today);
+  if (!list.length) {
+    app.innerHTML = `<div class="stack sched"><section class="card pad"><h2 style="margin:0 0 6px">PGA Tour schedule</h2><p class="muted small" style="margin:0">The schedule couldn't be loaded from ESPN right now. Try again in a little while.</p></section></div>`;
+    return;
+  }
+  const majors = list.filter((e) => e.major);
+  const nextMajor = majors[0];
+  const months = new Map();
+  for (const e of list) {
+    const k = e.start.slice(0, 7);
+    if (!months.has(k)) months.set(k, []);
+    months.get(k).push(e);
+  }
+  const monthName = (k) => schedDate(`${k}-01`).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  app.innerHTML = `<div class="stack sched">
+      <section class="card pad sc-top">
+        <h1 style="margin:0">PGA Tour schedule</h1>
+        <p class="small muted" style="margin:4px 0 0">${list.length} events to come${nextMajor ? `. Next major: <b>${esc(nextMajor.name.replace(/ Tournament$/, ''))}</b>, ${esc(schedRange(nextMajor))}` : ''}. Tap an event for ESPN's leaderboard.</p>
+        <div class="sc-majors">${majors.slice(0, 4).map((e) => `<a href="${esc(e.link)}" target="_blank" rel="noopener" class="sc-mj"><b>${esc(e.name.replace(/ Tournament$/, ''))}</b><span>${esc(schedRange(e))}</span></a>`).join('')}</div>
+      </section>
+      ${[...months].map(([k, evs]) => `<section class="card sc-card"><div class="sc-head"><h2>${esc(monthName(k))}</h2><span class="tiny muted">${evs.length} ${evs.length === 1 ? 'event' : 'events'}</span></div>
+        <div class="sc-list">${evs.map((e) => schedRow(e)).join('')}</div></section>`).join('')}
+      <p class="tiny muted" style="text-align:center;margin:4px 0 0">Schedule from ESPN.</p>
+    </div>`;
+}
+
 async function renderHome() {
   app.innerHTML = `<div class="home stack">${skeleton(6)}</div>`;
-  const [bundle, { winners }] = await Promise.all([api('GET', '/stats'), api('GET', '/history')]);
+  const [bundle, { winners }, sched] = await Promise.all([api('GET', '/stats'), api('GET', '/history'), loadSchedule()]);
   if (!$('.home')) return;
   const stats = bundle.majors?.tournaments ? bundle.majors : bundle.all;
   const avatars = bundle.avatars || {};
@@ -723,7 +847,8 @@ async function renderHome() {
       </section>`;
   }
 
-  app.innerHTML = `<div class="home stack">${hero}${raceCard}${latest}
+  const comingUp = scheduleHomeCard(sched);
+  app.innerHTML = `<div class="home stack">${hero}${comingUp}${raceCard}${latest}
       <div class="home-links"><a class="card pad" href="#/history"><b>Past Winners</b><span class="tiny muted">Every major since 2022</span></a><a class="card pad" href="#/stats"><b>Stats</b><span class="tiny muted">Records and head to head</span></a></div>
     </div>`;
 }
@@ -800,7 +925,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.09';
+const APP_VERSION = '2026.12.09.2';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -2526,6 +2651,7 @@ const ROOM_ICON = {
 };
 
 const SHEET_ICON = {
+  calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="15" rx="2.2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/><path d="M8 14h2M14 14h2M8 17.5h2"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><circle cx="12" cy="15.5" r="1.2" fill="currentColor"/></svg>',
   sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
@@ -2665,6 +2791,7 @@ function showMore(draft) {
     <h4>Tournament</h4>
     <a draggable="false" class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
     <a draggable="false" class="srow" href="${recordsHref()}"><span class="ic">${SHEET_ICON.stats}</span>Stats and past winners<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="#/schedule"><span class="ic">${SHEET_ICON.calendar}</span>PGA Tour schedule<span class="chev">&rsaquo;</span></a>
     <h4>Settings</h4>
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
     <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>
@@ -3510,7 +3637,7 @@ function accSection(key, icon, title, sub, body) {
 }
 function prefsBody() {
   return `<div class="acc-sub">Appearance</div>${themePickerHtml()}
-    ${haptics.supported ? `<label class="switchrow acc-switch"><span><span class="st">Vibrate on tap</span><span class="sd">A small tick when you tap a button. On an iPhone it needs iOS 18 or later.</span></span>
+    ${haptics.supported ? `<label class="switchrow acc-switch"><span><span class="st">Vibrate on tap</span><span class="sd">A small tick when you tap a button. On an iPhone it needs iOS 18 or later, with System Haptics on in Settings.</span></span>
       <input type="checkbox" role="switch" id="hapticsOn" ${haptics.on() ? 'checked' : ''} /></label>` : ''}`;
 }
 function wireAccount() {
@@ -3519,7 +3646,7 @@ function wireAccount() {
     else if (sessionStorage.getItem(ACC_KEY) === d.dataset.acc) sessionStorage.removeItem(ACC_KEY);
   }));
   wireThemePicker(app);
-  if ($('#hapticsOn')) $('#hapticsOn').onchange = (e) => { store.set('haptics', e.target.checked); if (e.target.checked) haptics.buzz('success'); };
+  if ($('#hapticsOn')) $('#hapticsOn').onchange = (e) => { store.set('haptics', e.target.checked); haptics.refresh(); if (e.target.checked) haptics.buzz('success'); };
 }
 
 function renderAccount(draft) {
