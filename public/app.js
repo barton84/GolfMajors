@@ -163,9 +163,10 @@ function mgrFace(draft, id, cls = '') {
   const [bg, fg] = mgrColor(draft, id);
   const name = m?.name || '';
   const url = avatarUrl(m?.avatar);
+  const p = name ? ` data-p="${esc(personSlug(name))}" data-n="${esc(name)}"` : '';
   return url
-    ? `<span class="face ${cls}" style="background:${bg}">${faceImg(url)}</span>`
-    : `<span class="face ${cls}" style="background:${bg};color:${fg}">${esc(initials(name))}</span>`;
+    ? `<span class="face ${cls}"${p} style="background:${bg}">${faceImg(url)}</span>`
+    : `<span class="face ${cls}"${p} style="background:${bg};color:${fg}">${esc(initials(name))}</span>`;
 }
 // Two letters, so Chase and Cody don't both come out as C.
 const initials = (name) => {
@@ -198,13 +199,15 @@ const fmtSalary = (n) => `$${Number(n).toLocaleString('en-US')}`;
 const statusLabel = { setup: 'Setting up', drafting: 'Drafting', live: 'Live', final: 'Final' };
 
 // ---------- theme ----------
+// The rest describes each theme for the little preview in the Appearance picker: the header,
+// the page, a card on it, the highlight colour and the heading font.
 const THEMES = [
-  { key: 'golf', label: 'Golf', bar: '#0b5d2e' },
-  { key: 'arena', label: 'Arena', bar: '#1b1040' },
-  { key: 'midnight', label: 'Midnight', bar: '#000000' },
-  { key: 'emerald', label: 'Emerald', bar: '#0b2e23' },
-  { key: 'clubhouse', label: 'Masters', bar: '#ffffff' },
-  { key: 'mint', label: 'Mint', bar: '#0a0e17' },
+  { key: 'golf', label: 'Golf', bar: '#0b5d2e', barInk: '#ffffff', bg: '#f5f2e8', card: '#ffffff', hi: '#c9a227', ink: '#17261d', font: "'Fraunces', Georgia, serif", desc: 'Cream and fairway green', dark: false },
+  { key: 'clubhouse', label: 'Masters', bar: '#ffffff', barInk: '#006747', bg: '#f6f3ea', card: '#ffffff', hi: '#006747', ink: '#14291f', font: "'Libre Caslon Text', Georgia, serif", desc: 'White, green and a leaderboard serif', dark: false },
+  { key: 'midnight', label: 'Midnight', bar: '#000000', barInk: '#f2f2f7', bg: '#000000', card: '#1c1c1e', hi: '#30d158', ink: '#f2f2f7', font: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif", desc: 'Pure black, like the iPhone', dark: true },
+  { key: 'mint', label: 'Mint', bar: '#0a0e17', barInk: '#dce3ee', bg: '#0a0e17', card: '#111725', hi: '#45f0ae', ink: '#dce3ee', font: "'Geist', 'Inter', system-ui, sans-serif", desc: 'Navy with bright mint', dark: true },
+  { key: 'emerald', label: 'Emerald', bar: '#0b2e23', barInk: '#d6f7e8', bg: '#071d16', card: '#0e3b2e', hi: '#e9c46a', ink: '#d6f7e8', font: "'Inter', system-ui, sans-serif", desc: 'Deep green and gold', dark: true },
+  { key: 'arena', label: 'Arena', bar: '#1b1040', barInk: '#ffffff', bg: '#0f0a1f', card: '#1c1438', hi: '#34d399', ink: '#efeafd', font: "'Inter', system-ui, sans-serif", desc: 'Purple with neon green', dark: true },
 ];
 function applyTheme(t) {
   const pick = THEMES.find((x) => x.key === t) || THEMES[0];
@@ -219,6 +222,28 @@ function syncBarColour() {
   const c = fill && getComputedStyle(fill).backgroundColor;
   const pick = THEMES.find((x) => x.key === document.documentElement.dataset.theme) || THEMES[0];
   document.querySelector('meta[name=theme-color]').content = c && c !== 'rgba(0, 0, 0, 0)' ? c : pick.bar;
+}
+// Appearance: one row per theme with a small picture of what it looks like, light ones first.
+// Tapping a row switches straight away, so the page behind is the real preview.
+function themePreview(t) {
+  return `<span class="tp-pic" aria-hidden="true" style="background:${t.bg};border-color:${t.dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)'}">
+    <span class="tp-bar" style="background:${t.bar};color:${t.barInk};${t.bar === '#ffffff' ? `box-shadow:inset 0 -2px 0 ${t.hi}` : ''}"><i style="background:${t.barInk}"></i></span>
+    <span class="tp-card" style="background:${t.card}"><i style="background:${t.ink}"></i><b style="background:${t.hi}"></b></span>
+  </span>`;
+}
+function themePickerHtml() {
+  const cur = document.documentElement.dataset.theme || 'golf';
+  const group = (dark) => THEMES.filter((t) => t.dark === dark).map((t) => `<button type="button" class="tp-row ${t.key === cur ? 'on' : ''}" data-theme-set="${t.key}" role="radio" aria-checked="${t.key === cur}">
+      ${themePreview(t)}
+      <span class="tp-txt"><b style="font-family:${t.font}">${esc(t.label)}</b><span class="tiny muted">${esc(t.desc)}</span></span>
+      <span class="tp-tick" aria-hidden="true"></span></button>`).join('');
+  return `<div class="tp" role="radiogroup" aria-label="Appearance"><div class="tp-h">Light</div>${group(false)}<div class="tp-h">Dark</div>${group(true)}</div>`;
+}
+function wireThemePicker(el) {
+  $$('[data-theme-set]', el).forEach((b) => (b.onclick = () => {
+    applyTheme(b.dataset.themeSet);
+    $$('[data-theme-set]', el).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)); });
+  }));
 }
 // The button on a wide screen steps through the themes in order.
 $('#themeToggle').onclick = () => {
@@ -330,7 +355,7 @@ const NAV_ICON = {
   field: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 5v14"/><path d="M9 5l8 3-8 3z" fill="currentColor" stroke="none"/><ellipse cx="12" cy="19" rx="7" ry="2"/></svg>',
   more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18" cy="12" r="1.7"/></svg>',
 };
-const MORE_VIEWS = ['rules', 'history', 'stats', 'admin', 'account', 'home'];
+const MORE_VIEWS = ['rules', 'history', 'stats', 'admin'];
 
 // Park the pill over whichever tab is active. Measured rather than calculated, so it stays
 // right whatever the tab count or the phone width.
@@ -361,6 +386,41 @@ function hasCutTab(draft) {
   return known?.hasCut !== false;
 }
 
+// Stats and Past Winners are one section with two halves. The tab goes back to whichever half
+// you were last looking at.
+let recordsLast = '#/history';
+const recordsHref = () => recordsLast;
+const recordsSwitch = (active) => `<div class="rec-seg" role="tablist">
+  <a class="rs ${active === 'history' ? 'on' : ''}" href="#/history" role="tab" aria-selected="${active === 'history'}">Past Winners</a>
+  <a class="rs ${active === 'stats' ? 'on' : ''}" href="#/stats" role="tab" aria-selected="${active === 'stats'}">Stats</a></div>`;
+
+// Top right: your own photo, which opens Account. Before a tournament has loaded in full the
+// photo comes from the last one we saw, so it doesn't blink to initials between pages.
+const PERSON_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.9-3.6 3.8-5.6 7.2-5.6s6.3 2 7.2 5.6"/></svg>';
+function drawMeButton(draft) {
+  const btn = $('#meBtn');
+  if (!btn) return;
+  const full = draft?.managers ? draft : loadedDraft && draft && loadedDraft.id === draft.id ? loadedDraft : null;
+  const saved = store.get('me');
+  let inner = `<span class="me-icon">${PERSON_ICON}</span>`;
+  let label = 'Account. Not signed in';
+  const who = full ? me(full) : null;
+  if (who) {
+    const m = full.managers.find((x) => x.id === who.managerId);
+    store.set('meAvatar', m?.avatar || null);
+    inner = mgrFace(full, who.managerId, 'sm');
+    label = `Account. Signed in as ${who.name}`;
+  } else if (!full && saved?.name) {
+    const url = avatarUrl(store.get('meAvatar'));
+    inner = url ? `<span class="face sm">${faceImg(url)}</span>` : `<span class="face sm" style="background:var(--bg-2);color:var(--muted)">${esc(initials(saved.name))}</span>`;
+    label = `Account. Signed in as ${saved.name}`;
+  }
+  btn.innerHTML = inner;
+  btn.setAttribute('aria-label', label);
+  btn.title = label.replace('. ', ': ');
+  btn.classList.toggle('on', location.hash.endsWith('/account'));
+}
+
 function setTabs(draft, active) {
   if (active === 'room') active = 'draft';
   const t = $('#tabs');
@@ -373,13 +433,14 @@ function setTabs(draft, active) {
     links.push(['field', `${base}/field`, 'Field']);
     links.push(['rules', `${base}/rules`, 'Rules']);
   }
-  links.push(['home', '#/home', 'Home']);
-  links.push(['history', '#/history', 'Past Winners']);
-  links.push(['stats', '#/stats', 'Stats']);
+  // Home is the logo now, and Past Winners lives inside Stats.
+  links.push(['stats', recordsHref(), 'Stats']);
   links.push(['admin', '#/admin', 'Admin']);
-  t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === active ? 'active' : ''}">${label}</a>`).join('');
+  const tabOn = active === 'history' ? 'stats' : active;
+  t.innerHTML = links.map(([k, href, label]) => `<a href="${href}" class="${k === tabOn ? 'active' : ''}">${label}</a>`).join('');
   if (draft) setPicker(draft.id);
   drawBottomNav(draft, active);
+  drawMeButton(draft);
 }
 
 function drawBottomNav(draft, active) {
@@ -435,8 +496,15 @@ async function route() {
       return renderHome();
     }
     if (parts[0] === 'm' && parts[1]) { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderProfile(decodeURIComponent(parts[1])); }
-    if (parts[0] === 'history') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
-    if (parts[0] === 'stats') { const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderStats(); }
+    if (parts[0] === 'account') {
+      const stub = await currentDraftStub();
+      if (stale()) return;
+      cancelPending();
+      if (!stub) return renderEmpty();
+      return go(`#/d/${stub.id}/account`, true);
+    }
+    if (parts[0] === 'history') { recordsLast = '#/history'; const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'history'); return renderHistory(); }
+    if (parts[0] === 'stats') { recordsLast = '#/stats'; const stub = await currentDraftStub(); if (stale()) return; cancelPending(); setTabs(stub, 'stats'); return renderStats(); }
     if (parts[0] === 'admin') {
       const stub = await currentDraftStub();
       if (stale()) return;
@@ -547,9 +615,49 @@ function finishesFrom(stats) {
 }
 function statsFace(avatars, key, name, cls = 'sm') {
   const a = avatars[key];
+  const p = ` data-p="${esc(key)}" data-n="${esc(name)}"`;
   return a
-    ? `<span class="face ${cls}">${faceImg(avatarUrl(a))}</span>`
-    : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
+    ? `<span class="face ${cls}"${p}>${faceImg(avatarUrl(a))}</span>`
+    : `<span class="face ${cls}"${p} style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
+}
+
+// Tap anyone's photo, wherever it is, and their player card slides up: wins, podiums, trophies,
+// with a button through to the full profile. A sheet rather than a new page, so it can be
+// looked at mid-draft without leaving the room. Pickers, photo editors and admin rows keep
+// their own taps.
+document.addEventListener('click', (e) => {
+  const f = e.target.closest?.('.face[data-p]');
+  if (!f || f.closest('dialog, .who-tile, .photo-row, .fee-row, .me-btn, .me-row, .person, .prof-head')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  showPlayerCard(f.dataset.p, f.dataset.n || '');
+}, true);
+
+async function showPlayerCard(key, name) {
+  const m = $('#sheet');
+  m.innerHTML = `<div class="grabber"></div><div class="pc">${skeleton(4)}</div>`;
+  if (!m.open) openBottomSheet(m);
+  m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
+  let bundle;
+  try { bundle = await api('GET', '/stats'); } catch (e) { $('.pc', m).innerHTML = `<p class="pad muted">${esc(e.message)}</p>`; return; }
+  if (!m.open) return;
+  const stats = bundle.majors?.tournaments ? bundle.majors : bundle.all || {};
+  const all = bundle.all || {};
+  const c = (stats.career || []).find((x) => x.key === key) || (all.career || []).find((x) => x.key === key);
+  const avatars = bundle.avatars || {};
+  const nm = c?.name || name;
+  const tile = (v, k) => `<div><b>${v}</b><span>${k}</span></div>`;
+  const trophies = c ? (stats.majors?.wins || []).filter((w) => w.key === key) : [];
+  const fin = c ? [...(finishesFrom(all).get(key)?.values() || [])].sort((a, b) => b.year - a.year || b.name.localeCompare(a.name)).slice(0, 4) : [];
+  const rankCls = (r) => (r === 1 ? 'win' : r <= 3 ? 'pod' : '');
+  $('.pc', m).innerHTML = `<div class="pc-head">${statsFace(avatars, key, nm, 'xl')}
+      <div><h2>${esc(nm)}</h2><div class="small muted">${c?.years?.length ? `${stats === bundle.majors ? 'Majors' : 'Playing'} since ${Math.min(...c.years)}` : 'No finished tournaments yet'}</div></div></div>
+    ${c ? `<div class="prof-tiles">${tile(c.wins, c.wins === 1 ? 'Win' : 'Wins')}${tile(c.podiums, 'Podiums')}${tile(c.played, 'Played')}${tile(c.avgFinish, 'Avg finish')}</div>` : ''}
+    ${trophies.length ? `<div class="prof-troph">${trophies.map((t) => `<span>${TROPHY}<b>${t.wins}</b> ${esc(shortMajor(t.major))}</span>`).join('')}</div>` : ''}
+    ${fin.length ? `<div class="pc-fin"><div class="tiny muted">Latest finishes</div>${fin.map((r) => `<div class="pf-row"><span class="pf-rank ${rankCls(r.rank)}">${ordinal(r.rank)}</span><span class="pf-nm">${esc(r.name)}</span><span class="tiny muted">of ${r.field}</span></div>`).join('')}</div>` : ''}
+    ${c ? `<a class="btn primary pc-go" href="#/m/${encodeURIComponent(key)}">Full profile</a>` : ''}`;
+  const go2 = $('.pc-go', m);
+  if (go2) go2.onclick = () => m.close();
 }
 
 async function renderHome() {
@@ -692,7 +800,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.08';
+const APP_VERSION = '2026.12.09';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -1004,11 +1112,10 @@ function renderLobby(draft) {
 
   function drawWho() {
     const m = me(state);
-    $('#whoami').innerHTML = m
-      ? `<span class="pill good">You are ${esc(mgrName(state, m.managerId))}</span><a class="btn sm" href="#/d/${state.id}/account">Account</a><button class="btn sm" id="notMe">Switch</button>`
-      : `<button class="btn primary" id="iAm">Manager Login</button>`;
-    if ($('#notMe')) $('#notMe').onclick = () => { forgetMe(state.id); draw(); };
-    if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(draw);
+    // Who you are shows as your photo at the top right, which opens Account. Signing out or
+    // switching to someone else lives there too. Only a sign in button is needed here.
+    $('#whoami').innerHTML = m ? '' : `<button class="btn primary" id="iAm">Manager Login</button>`;
+    if ($('#iAm')) $('#iAm').onclick = () => identify(state).then(() => { drawMeButton(state); draw(); });
   }
 
   function draw() {
@@ -1863,6 +1970,50 @@ function changePin(draft, who) {
   };
 }
 
+// A manager renames themselves. It is the same person, so every tournament, past winner, photo
+// and the PIN come along. The server wants their PIN, and wants one set at all.
+function changeName(draft, who, mgr) {
+  const m = $('#modal');
+  if (mgr?.hasPin === false) {
+    m.innerHTML = `<h3>Set a PIN first</h3><p class="small muted">So nobody else can change your name, you need a PIN before you can change it. It is under Security on this page.</p>
+      <form method="dialog" class="row" style="justify-content:flex-end"><button class="btn primary" value="ok">OK</button></form>`;
+    m.showModal();
+    return;
+  }
+  m.innerHTML = `<h3>Change your name</h3>
+    <p class="tiny muted" style="margin:0 0 10px">It changes everywhere: the draft board, the standings and every past tournament and win. Your PIN and photo stay the same.</p>
+    <form method="dialog" class="stack">
+      <label class="field">Name<input name="nm" maxlength="40" autocomplete="nickname" required value="${esc(who.name)}" /></label>
+      <div class="notice bad" id="cnErr" hidden></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="ok">Save name</button></div>
+    </form>`;
+  m.showModal();
+  const form = $('form', m);
+  const showErr = (t) => { $('#cnErr').textContent = t; $('#cnErr').hidden = false; };
+  form.onsubmit = async (e) => {
+    if (e.submitter?.value !== 'ok') return m.close();
+    e.preventDefault();
+    const name = form.nm.value.trim().replace(/\s+/g, ' ');
+    if (name === who.name) return m.close();
+    let r;
+    try { r = await api('POST', `/draft/${draft.id}/rename`, { managerId: who.managerId, pin: who.pin, name }); } catch (err) { return showErr(err.message); }
+    // Who you are on this device is remembered by name, so that moves too.
+    rememberMe(r.name, who.pin);
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('me:')) localStorage.removeItem(k);
+      }
+    } catch {}
+    forget('/draft/');
+    forget('/stats');
+    forget('/history');
+    m.close();
+    toast(`You're ${r.name} now, everywhere.`);
+    route();
+  };
+}
+
 // ---------- leaderboard ----------
 function roundCell(g, i) {
   const v = g.scoredRounds?.[i];
@@ -2375,6 +2526,9 @@ const ROOM_ICON = {
 };
 
 const SHEET_ICON = {
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
+  lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/><circle cx="12" cy="15.5" r="1.2" fill="currentColor"/></svg>',
+  sliders: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
   haptic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="3.5" width="8" height="17" rx="2"/><path d="M4.5 8.5v7M19.5 8.5v7M2 10.5v3M22 10.5v3"/></svg>',
   home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></svg>',
   rules: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
@@ -2502,35 +2656,22 @@ function showMore(draft) {
   const m = $('#sheet');
   const who = me(draft);
   const base = `#/d/${draft.id}`;
-  const theme = document.documentElement.dataset.theme || 'golf';
   m.innerHTML = `<div class="grabber"></div>
     ${who
-      ? `<div class="me-row">${mgrFace(draft, who.managerId, 'md')}
-          <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Signed in on this device</div></div>
-          <button class="btn sm" id="sheetSwitch" style="margin-left:auto">Switch</button></div>`
+      ? `<a draggable="false" class="me-row" href="${base}/account">${mgrFace(draft, who.managerId, 'md')}
+          <div><div class="nm2">${esc(who.name)}</div><div class="tiny muted">Account, notifications and appearance</div></div>
+          <span class="chev" style="margin-left:auto">&rsaquo;</span></a>`
       : `<button class="srow" id="sheetLogin"><span class="ic">${SHEET_ICON.login}</span>Manager login<span class="chev">&rsaquo;</span></button>`}
     <h4>Tournament</h4>
     <a draggable="false" class="srow" href="${base}/rules"><span class="ic">${SHEET_ICON.rules}</span>Rules and payouts<span class="chev">&rsaquo;</span></a>
-    <a draggable="false" class="srow" href="#/home"><span class="ic">${SHEET_ICON.home}</span>Home<span class="chev">&rsaquo;</span></a>
-    <a draggable="false" class="srow" href="#/history"><span class="ic">${SHEET_ICON.winners}</span>Past winners<span class="chev">&rsaquo;</span></a>
-    <a draggable="false" class="srow" href="#/stats"><span class="ic">${SHEET_ICON.stats}</span>Stats<span class="chev">&rsaquo;</span></a>
+    <a draggable="false" class="srow" href="${recordsHref()}"><span class="ic">${SHEET_ICON.stats}</span>Stats and past winners<span class="chev">&rsaquo;</span></a>
     <h4>Settings</h4>
     <a draggable="false" class="srow" href="${base}/account"><span class="ic">${SHEET_ICON.account}</span>Account<span class="chev">&rsaquo;</span></a>
-    <div class="srow"><span class="ic">${SHEET_ICON.theme}</span>Appearance
-      <span class="seg2">${THEMES.map((t) => `<button data-theme-set="${t.key}" class="${theme === t.key ? 'on' : ''}">${t.label}</button>`).join('')}</span></div>
-    ${haptics.supported ? `<label class="srow"><span class="ic">${SHEET_ICON.haptic}</span>Vibrate on tap
-      <input type="checkbox" role="switch" id="hapticsOn" style="margin-left:auto" ${haptics.on() ? 'checked' : ''} /></label>` : ''}
     <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>
     <p class="sheet-ver">App Version ${APP_VERSION}</p>`;
   openBottomSheet(m);
   // A link inside a dialog needs the dialog closed first, or the page changes behind it.
-  $$('a.srow', m).forEach((a) => (a.onclick = () => m.close()));
-  $$('[data-theme-set]', m).forEach((b) => (b.onclick = () => {
-    applyTheme(b.dataset.themeSet);
-    $$('[data-theme-set]', m).forEach((x) => x.classList.toggle('on', x === b));
-  }));
-  if ($('#hapticsOn', m)) $('#hapticsOn', m).onchange = (e) => { store.set('haptics', e.target.checked); if (e.target.checked) haptics.buzz('success'); };
-  if ($('#sheetSwitch')) $('#sheetSwitch').onclick = () => { forgetMe(draft.id); m.close(); route(); };
+  $$('a.srow, a.me-row', m).forEach((a) => (a.onclick = () => m.close()));
   if ($('#sheetLogin')) $('#sheetLogin').onclick = () => { m.close(); identify(draft).then(() => route()); };
   m.onclick = (e) => { if (clickedOutside(m, e)) m.close(); };
 }
@@ -2865,7 +3006,7 @@ let golferTab = 'picked';
 async function renderStats() {
   const [bundle] = await Promise.all([api('GET', '/stats'), loadIndex()]);
   if (!bundle.all?.tournaments) {
-    app.innerHTML = `<div class="hero"><div><h1>Stats</h1></div></div>
+    app.innerHTML = `${recordsSwitch('stats')}<div class="hero"><div><h1>Stats</h1></div></div>
       <div class="card pad" style="text-align:center;padding:40px 16px"><p class="muted" style="margin:0">Nothing to count yet. Stats build themselves once a tournament is finalized.</p></div>`;
     return;
   }
@@ -2875,12 +3016,7 @@ async function renderStats() {
   if (!have.some(([k]) => k === statsScope)) statsScope = have[0]?.[0] || 'all';
 
   const avatars = new Map(Object.entries(bundle.avatars || {}));
-  const face = (key, name, cls = 'sm') => {
-    const a = avatars.get(key);
-    return a
-      ? `<span class="face ${cls}">${faceImg(avatarUrl(a))}</span>`
-      : `<span class="face ${cls}" style="background:var(--bg-2);color:var(--muted)">${esc(initials(name))}</span>`;
-  };
+  const face = (key, name, cls = 'sm') => statsFace(bundle.avatars || {}, key, name, cls);
 
   // Everything below reads these, and they are refreshed on every draw so a change of scope
   // reaches each table without the page being rebuilt from scratch.
@@ -2909,7 +3045,7 @@ async function renderStats() {
     if (!h2hB || h2hB === h2hA || !stats.career.some((c) => c.key === h2hB)) {
       h2hB = stats.career.find((c) => c.key !== h2hA)?.key || null;
     }
-    app.innerHTML = `<div class="hero"><div><h1>Stats</h1>
+    app.innerHTML = `${recordsSwitch('stats')}<div class="hero"><div><h1>Stats</h1>
         <div class="meta"><span class="pill">${scopeLabel()}</span><span class="pill">${span}</span><span class="pill">${stats.picks.toLocaleString()} picks</span></div></div></div>
       ${scopeBar()}
       <div class="seg g-seg" id="stSeg" style="margin-top:0">
@@ -3124,7 +3260,7 @@ async function renderHistory() {
     const id = historyId(w.year, w.tournament);
     return byId.has(id) ? id : null;
   };
-  app.innerHTML = `<div class="hero"><div><h1>Past Winners</h1><div class="meta"><span class="pill">${majorRows.length} ${majorRows.length === 1 ? 'major' : 'majors'}</span>${otherRows.length ? `<span class="pill">${otherRows.length} regular</span>` : ''}</div></div>${isAdmin() ? '<a class="btn sm" href="#/admin/winners">Edit</a>' : ''}</div>
+  app.innerHTML = `${recordsSwitch('history')}<div class="hero"><div><h1>Past Winners</h1><div class="meta"><span class="pill">${majorRows.length} ${majorRows.length === 1 ? 'major' : 'majors'}</span>${otherRows.length ? `<span class="pill">${otherRows.length} regular</span>` : ''}</div></div>${isAdmin() ? '<a class="btn sm" href="#/admin/winners">Edit</a>' : ''}</div>
     ${majorRows.length ? '<h2 class="st-h" style="margin-top:0">Major wins</h2>' : ''}
     <div class="wins" style="margin-bottom:${otherRows.length ? '14' : '18'}px">${ranked.map(([n, c]) => `<div class="card w"><b>${c}</b>${esc(n)}</div>`).join('')}</div>
     ${otherRows.length ? `<p class="tiny muted" style="margin:0 0 18px">Regular events: ${tally(otherRows).map(([n, c]) => `${esc(n)} ${c}`).join(', ')}.</p>` : ''}
@@ -3152,17 +3288,19 @@ async function deviceSub() {
   } catch { return null; }
 }
 
-const HOME_STEPS = `<details class="card disclose" id="installHelp">
-  <summary>How to put the app on your home screen</summary>
-  <div class="pad stack" style="padding-top:0">
-    <div><b>iPhone and iPad</b><ol class="tight"><li>Open the app in Safari. It has to be Safari, not Chrome.</li>
-      <li>Tap the share button at the bottom, the square with the arrow coming out of it.</li>
-      <li>Scroll down and tap Add to Home Screen, then Add.</li>
-      <li>Open the app from the new icon rather than from Safari. Notifications only work that way.</li></ol></div>
-    <div><b>Android</b><ol class="tight"><li>Open the app in Chrome.</li>
-      <li>Tap the three dots at the top right.</li>
-      <li>Tap Add to Home screen, then Install.</li></ol></div>
-  </div></details>`;
+const NOTIFY_STEPS = `<div class="acc-steps">
+    <div><b>iPhone and iPad</b><ol class="tight">
+      <li>Open the app in Safari. It has to be Safari, not Chrome.</li>
+      <li>Tap the share button, the square with the arrow coming out of it, then Add to Home Screen, then Add.</li>
+      <li>Open the app from the new icon on your home screen, not from Safari.</li>
+      <li>Come back here and switch on Notifications on this device, then tap Allow.</li>
+      <li>Tapped Don't Allow by mistake? Open the iPhone Settings app, then Notifications, then Golf Draft, and turn on Allow Notifications.</li></ol></div>
+    <div><b>Android</b><ol class="tight">
+      <li>Open the app in Chrome.</li>
+      <li>Tap the three dots at the top right, then Add to Home screen, then Install. Optional, but it opens faster.</li>
+      <li>Switch on Notifications on this device here, then tap Allow.</li>
+      <li>Blocked them by mistake? Press and hold the app icon, tap App info, then Notifications, and turn them on.</li></ol></div>
+  </div>`;
 
 // Shrink whatever came out of the camera roll to a small square before it ever leaves the
 // phone: 320px, centre cropped, JPEG. A 4MB photo lands at around 25KB, which keeps the upload
@@ -3361,50 +3499,83 @@ function photoCard(el, { name, avatar, save, note, title = 'Photo', extra = null
   draw();
 }
 
+// Account is four folding sections; opening one closes the others. Preferences work without
+// signing in, because they belong to this phone rather than to a manager.
+const ACC_KEY = 'accOpen';
+function accSection(key, icon, title, sub, body) {
+  const open = sessionStorage.getItem(ACC_KEY) === key;
+  return `<details class="card acc" name="acct" data-acc="${key}" ${open ? 'open' : ''}>
+    <summary><span class="ic">${icon}</span><span class="acc-t"><b>${title}</b><span class="tiny muted">${sub}</span></span><span class="chev" aria-hidden="true">&rsaquo;</span></summary>
+    <div class="acc-body">${body}</div></details>`;
+}
+function prefsBody() {
+  return `<div class="acc-sub">Appearance</div>${themePickerHtml()}
+    ${haptics.supported ? `<label class="switchrow acc-switch"><span><span class="st">Vibrate on tap</span><span class="sd">A small tick when you tap a button. On an iPhone it needs iOS 18 or later.</span></span>
+      <input type="checkbox" role="switch" id="hapticsOn" ${haptics.on() ? 'checked' : ''} /></label>` : ''}`;
+}
+function wireAccount() {
+  $$('details.acc').forEach((d) => d.addEventListener('toggle', () => {
+    if (d.open) sessionStorage.setItem(ACC_KEY, d.dataset.acc);
+    else if (sessionStorage.getItem(ACC_KEY) === d.dataset.acc) sessionStorage.removeItem(ACC_KEY);
+  }));
+  wireThemePicker(app);
+  if ($('#hapticsOn')) $('#hapticsOn').onchange = (e) => { store.set('haptics', e.target.checked); if (e.target.checked) haptics.buzz('success'); };
+}
+
 function renderAccount(draft) {
   const who = me(draft);
-  app.innerHTML = `<div class="hero"><div><h1>Account</h1><div class="meta" id="acctMeta"></div></div></div><div id="acct" class="stack"></div>`;
   if (!who) {
-    $('#acct').innerHTML = `<div class="card pad stack">
-      <div><b>You are not signed in on this device</b><div class="small muted" style="margin-top:4px">Sign in as your manager to change your PIN and set up notifications. Your PIN works for every tournament.</div></div>
-      <div><button class="btn primary" id="acctLogin">Manager Login</button></div></div>${HOME_STEPS}`;
+    app.innerHTML = `<div class="hero"><div><h1>Account</h1></div></div>
+      <div class="stack acc-list">
+        <div class="card pad stack">
+          <div><b>You are not signed in on this device</b><div class="small muted" style="margin-top:4px">Sign in as your manager to change your photo and PIN and to set up notifications. Your PIN works for every tournament.</div></div>
+          <div><button class="btn primary" id="acctLogin">Manager Login</button></div></div>
+        ${accSection('notify', SHEET_ICON.bell, 'Notifications', 'How to turn them on', `<p class="small muted" style="margin:0 0 6px">Sign in first, then follow these steps.</p>${NOTIFY_STEPS}`)}
+        ${accSection('prefs', SHEET_ICON.sliders, 'Preferences', 'Appearance' + (haptics.supported ? ' and vibration' : ''), prefsBody())}
+      </div>`;
     $('#acctLogin').onclick = () => identify(draft).then(() => route());
+    wireAccount();
     return;
   }
 
   let state = null;           // what the server knows: prefs, device count, whether this one is registered
   let sub = null;             // this browser's push subscription
   let busy = false;
+  let loaded = false;
 
   const post = (body) => api('POST', `/draft/${draft.id}/push`, { managerId: who.managerId, pin: who.pin, endpoint: sub?.endpoint || null, ...body });
+  const mgr = draft.managers.find((m) => m.id === who.managerId);
 
   app.innerHTML = `<div class="hero"><div><h1>Account</h1></div></div>
-    <div class="stack">
-      <div class="card" id="photoCard"></div>
-      <div class="card">
-        <div class="switchrow" style="cursor:default">
-          <span><span class="st">PIN</span><span class="sd">Four digits, and it works for every tournament rather than just this one.</span></span>
-          <button class="btn sm" id="acctPin">Change PIN</button>
-        </div>
-      </div>
-      <div class="card" id="notifCard">${skeleton(3)}</div>
-      ${HOME_STEPS}
+    <div class="stack acc-list">
+      ${accSection('account', SHEET_ICON.account, 'Account', 'Your name and photo', `<div id="photoCard"></div>
+        <div class="acc-row"><span><span class="st">Name</span><span class="sd">${esc(who.name)}</span></span><button class="btn sm" id="acctName">Change</button></div>
+        <div class="acc-row"><span><span class="st">Not you?</span><span class="sd">Sign out here so someone else can sign in on this device.</span></span><button class="btn sm" id="acctSwitch">Sign out</button></div>`)}
+      ${accSection('notify', SHEET_ICON.bell, 'Notifications', 'Alerts when you are on the clock', `<div id="notifCard">${skeleton(3)}</div><details class="acc-how"><summary>How to set them up on iPhone and Android</summary>${NOTIFY_STEPS}</details>`)}
+      ${accSection('prefs', SHEET_ICON.sliders, 'Preferences', 'Appearance' + (haptics.supported ? ' and vibration' : ''), prefsBody())}
+      ${accSection('security', SHEET_ICON.lock, 'Security', mgr?.hasPin === false ? 'No PIN set yet' : 'Your 4 digit PIN', `<div class="acc-row"><span><span class="st">PIN</span><span class="sd">Four digits, and it works for every tournament rather than just this one.</span></span><button class="btn sm" id="acctPin">${mgr?.hasPin === false ? 'Set PIN' : 'Change PIN'}</button></div>`)}
     </div>`;
+  wireAccount();
   $('#acctPin').onclick = () => changePin(draft, who);
+  $('#acctName').onclick = () => changeName(draft, who, mgr);
+  $('#acctSwitch').onclick = async () => {
+    if (!await confirmBox('Sign out?', 'You will need your PIN to sign back in on this device.', 'Sign out')) return;
+    forgetMe(draft.id);
+    store.del('meAvatar');
+    route();
+  };
   photoCard($('#photoCard'), {
     name: who.name,
-    title: who.name,
-    avatar: draft.managers.find((m) => m.id === who.managerId)?.avatar || null,
-    note: 'Signed in on this device. Your photo shows on the draft board and the standings, in every tournament you play.',
-    extra: {
-      html: '<button class="btn sm" id="acctSwitch">Switch</button>',
-      wire: () => { $('#acctSwitch').onclick = () => { forgetMe(draft.id); route(); }; },
-    },
+    title: 'Profile photo',
+    avatar: mgr?.avatar || null,
+    note: 'Shows on the draft board and the standings, in every tournament you play.',
     save: async (image) => {
       const r = await api('POST', `/draft/${draft.id}/avatar`, image
         ? { managerId: who.managerId, pin: who.pin, image }
         : { managerId: who.managerId, pin: who.pin, remove: true });
       forget('/draft/');
+      if (mgr) mgr.avatar = r.avatar;
+      drawMeButton(draft);
       return r.avatar;
     },
   });
@@ -3412,8 +3583,8 @@ function renderAccount(draft) {
   function drawNotifs() {
     const card = $('#notifCard');
     if (!card) return;
-    const head = `<div class="pad" style="padding-bottom:6px"><b>Notifications</b><div class="tiny muted" style="margin-top:3px">Sent to this device, even when the app is closed.</div></div>`;
-    if (!state) { card.innerHTML = head + skeleton(3); return; }
+    const head = `<p class="small muted" style="margin:0 0 4px">Sent to this device, even when the app is closed.</p>`;
+    if (!state) { card.innerHTML = head + (loaded ? '<div class="notice">Notification settings could not be loaded. Check your connection and open this page again.</div>' : skeleton(3)); return; }
 
     let gate = '';
     if (!state.configured) gate = 'Notifications are not switched on for this app yet. The admin needs to add the keys on the server.';
@@ -3484,6 +3655,7 @@ function renderAccount(draft) {
   (async () => {
     sub = await deviceSub();
     try { state = await post({ action: 'state' }); } catch (e) { toast(e.message); }
+    loaded = true;
     drawNotifs();
   })();
 }

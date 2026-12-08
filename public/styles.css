@@ -1457,7 +1457,10 @@ td.wrap { white-space: normal; }
 .person { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 9px; align-items: center; justify-content: stretch; }
 .person .pinfo b { font-size: 15px; }
 .person .pact { grid-column: 2; }
-@media (min-width: 760px) {
+/* The card's own width decides, not the window's: on a computer this card sits in a narrow
+   column, and a window-wide rule put the buttons on top of the name. */
+.people-list { container-type: inline-size; }
+@container (min-width: 640px) {
   .person { grid-template-columns: auto minmax(0, 1fr) auto; }
   .person .pact { grid-column: 3; justify-content: flex-end; }
 }
@@ -1694,3 +1697,115 @@ a.st-who b { text-decoration: underline; text-decoration-style: dotted; text-dec
   100% { transform: rotate(var(--a)) translateX(calc(var(--d) + 44px)) scale(.15); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .tb-tile.took.landed, .tb-tile.took.landed::after { animation: tbflash .6s ease-out both; } }
+
+/* ---------- 2026.12.09: solid header, account button, Account sections, Appearance list,
+   Stats and Past Winners together, player card ---------- */
+
+/* iPhone Safari only takes the top colour from a solid header. A see-through one (Midnight's
+   frosted glass, Arena's gradient) made it blur and fade whatever sat under it instead. */
+:root[data-theme='midnight'] .topbar { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; }
+@media (max-width: 860px) {
+  .topbar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-theme='arena'] .topbar { background: #1b1040; }
+  :root[data-theme='arena'] .statusfill { background-image: none; }
+}
+
+/* Your photo, top right. Opens Account. */
+.me-btn { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; color: inherit; text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.me-btn .face { --face: 34px; box-shadow: 0 0 0 2px rgba(255,255,255,.55); }
+.me-btn .me-icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28); }
+.me-btn .me-icon svg { width: 21px; height: 21px; }
+.me-btn.on .face, .me-btn.on .me-icon { box-shadow: 0 0 0 2px var(--accent); }
+:root[data-theme='clubhouse'] .me-btn .face { box-shadow: 0 0 0 2px #b9cfc2; }
+:root[data-theme='clubhouse'] .me-btn .me-icon,
+:root[data-theme='midnight'] .me-btn .me-icon,
+:root[data-theme='mint'] .me-btn .me-icon,
+:root[data-theme='emerald'] .me-btn .me-icon { background: var(--bg-2); border-color: var(--line); }
+:root[data-theme='midnight'] .me-btn .face, :root[data-theme='mint'] .me-btn .face, :root[data-theme='emerald'] .me-btn .face { box-shadow: 0 0 0 2px var(--line); }
+@media (max-width: 860px) { #draftPicker { max-width: calc(100vw - 120px); } }
+
+/* Any face that opens a player card. */
+.face[data-p] { cursor: pointer; }
+dialog .face[data-p], .who-tile .face[data-p], .person .face, .fee-row .face[data-p], .me-row .face[data-p] { cursor: inherit; }
+
+/* The More sheet's top row is a link to Account now. */
+a.me-row { color: inherit; text-decoration: none; }
+a.me-row .chev { color: var(--muted); font-size: 22px; line-height: 1; }
+
+/* Past Winners | Stats */
+.rec-seg { display: inline-flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--bg-2); margin: 0 0 6px; overflow: visible; }
+html .rec-seg a.rs { padding: 7px 16px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; min-height: 0; box-shadow: none; }
+html .rec-seg a.rs.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+@media (max-width: 520px) { .rec-seg { display: flex; } html .rec-seg a.rs { flex: 1; justify-content: center; text-align: center; } }
+
+/* Account: four folding sections. */
+.acc-list { max-width: 720px; }
+.acc > summary { display: flex; align-items: center; gap: 14px; padding: 14px 18px; min-height: 62px; cursor: pointer; list-style: none; -webkit-tap-highlight-color: transparent; }
+.acc > summary::-webkit-details-marker { display: none; }
+.acc > summary:focus-visible { outline: 2px solid var(--brand-2); outline-offset: -2px; border-radius: 14px; }
+.acc > summary .ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--bg-2); color: var(--brand-2); }
+[data-theme='arena'] .acc > summary .ic, [data-theme='mint'] .acc > summary .ic { color: var(--accent); }
+.acc > summary .ic svg { width: 21px; height: 21px; }
+.acc-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.acc-t b { font-size: 16px; }
+.acc > summary .chev { font-size: 24px; line-height: 1; color: var(--muted); transition: transform .18s ease; }
+.acc[open] > summary .chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .acc > summary .chev { transition: none; } }
+.acc[open] > summary { border-bottom: 1px solid var(--line); }
+.acc-body { padding: 4px 0 8px; }
+.acc-body > #photoCard .photo-row { padding-left: 18px; padding-right: 18px; }
+.acc-row { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.acc-row > span { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.acc-row .st { font-weight: 600; font-size: 14px; }
+.acc-row .sd { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.acc-row .btn { flex: none; }
+.acc-body > #photoCard + .acc-row { border-top: 1px solid var(--line); }
+.acc-body #notifCard { padding: 10px 18px 0; }
+.acc-body #notifCard .switchrow { padding-left: 0; padding-right: 0; }
+.acc-body #notifCard .pad { padding-left: 0; padding-right: 0; }
+.acc-body .acc-steps { display: grid; gap: 14px; padding: 4px 18px 8px; font-size: 14px; }
+.acc-body .acc-steps ol { margin: 6px 0 0; padding-left: 20px; }
+.acc-body .acc-steps li + li { margin-top: 4px; }
+.acc-how { margin: 6px 18px 4px; border: 1px solid var(--line); border-radius: 12px; }
+.acc-how > summary { padding: 11px 14px; cursor: pointer; font-weight: 600; font-size: 14px; color: var(--brand-2); }
+[data-theme='arena'] .acc-how > summary, [data-theme='mint'] .acc-how > summary { color: var(--accent); }
+.acc-how .acc-steps { padding: 0 14px 12px; }
+.acc-body > p { padding: 8px 18px 0; }
+.acc-sub { padding: 12px 18px 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.acc-switch { border-top: 1px solid var(--line); border-bottom: 0; padding: 14px 18px; margin-top: 8px; }
+
+/* Appearance: a list with a little picture of each theme. */
+.tp { display: flex; flex-direction: column; padding: 0 10px 4px; }
+.tp-h { padding: 8px 8px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.tp-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 9px 8px; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { .tp-row:hover { background: color-mix(in srgb, var(--bg-2) 60%, transparent); } }
+.tp-row.on { background: var(--bg-2); }
+.tp-pic { flex: none; width: 58px; height: 42px; border-radius: 8px; border: 1px solid; overflow: hidden; display: flex; flex-direction: column; }
+.tp-bar { height: 12px; display: flex; align-items: center; padding: 0 5px; }
+.tp-bar i { width: 14px; height: 3px; border-radius: 2px; opacity: .85; }
+.tp-card { flex: 1; margin: 5px 6px 6px; border-radius: 4px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 5px; }
+.tp-card i { width: 70%; height: 3px; border-radius: 2px; opacity: .55; }
+.tp-card b { width: 38%; height: 4px; border-radius: 2px; }
+.tp-txt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.tp-txt b { font-size: 16px; font-weight: 700; }
+.tp-tick { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); position: relative; }
+.tp-row.on .tp-tick { border-color: var(--brand-2); background: var(--brand-2); }
+[data-theme='arena'] .tp-row.on .tp-tick, [data-theme='mint'] .tp-row.on .tp-tick { border-color: var(--accent); background: var(--accent); }
+.tp-row.on .tp-tick::after { content: ''; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+[data-theme='mint'] .tp-row.on .tp-tick::after { border-color: #0a0e17; }
+
+/* Player card, the sheet that opens from anyone's photo. */
+.pc { padding: 4px 20px 8px; display: flex; flex-direction: column; gap: 14px; }
+.pc-head { display: flex; align-items: center; gap: 16px; }
+.pc-head h2 { margin: 0; font-size: 1.6rem; }
+.pc .prof-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pc .prof-tiles > div { background: var(--bg-2); border: 0; }
+.pc .prof-troph { margin-top: 0; }
+.pc-fin { display: flex; flex-direction: column; }
+.pc-fin > .tiny { margin-bottom: 4px; }
+.pc-fin .pf-row { padding: 8px 0; }
+.pc-fin .pf-row:last-child { border-bottom: 0; }
+.pc-go { justify-content: center; width: 100%; }
+/* The sheet focuses its first link when it opens; no ring for that, only for the keyboard. */
+.sheet a.me-row:focus { outline: none; }
+.sheet a.me-row:focus-visible { background: var(--bg-2); }
