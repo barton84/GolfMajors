@@ -23,7 +23,9 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Golf Draft" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- Not black-translucent: since iOS 26.1 the home screen app draws a blur over a translucent
+       status bar that no page can remove. With default, iOS fills it from our solid header. -->
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="application-name" content="Golf Draft" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
