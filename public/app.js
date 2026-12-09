@@ -420,6 +420,149 @@ function moveNavPill(animate = true) {
 }
 addEventListener('resize', () => moveNavPill(false));
 
+// ---------- swipe between the bottom tabs (phones) ----------
+// Drag the page sideways and it follows your finger. Let go past a third of the screen, or with
+// a flick, and it slides off while the next tab slides in from the side you swiped toward. The
+// pill in the tab bar travels along with the drag. Anything that scrolls sideways on its own (wide
+// tables, chip rows), form fields and the draft room keep their swipes; so does the screen edge,
+// which Safari uses for Back. Less motion: the swipe still changes tab, with no slide.
+const phoneNav = matchMedia('(max-width: 860px)');
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+let swipeNav = false;   // set while a swipe changes tab, so showView skips its own fade
+
+function swipeBlocked(target) {
+  for (let el = target; el && el !== app; el = el.parentElement) {
+    if (el.matches('input, textarea, select, [contenteditable], [data-noswipe], .room')) return true;
+    if (el.scrollWidth > el.clientWidth + 1) {
+      const ox = getComputedStyle(el).overflowX;
+      if (ox === 'auto' || ox === 'scroll') return true;
+    }
+  }
+  return false;
+}
+
+// Move the tab bar pill part of the way from one tab to the next, in step with the finger.
+function dragNavPill(from, to, p) {
+  const nav = $('#bottomnav');
+  const pill = $('.navpill', nav);
+  if (!pill || !from) return;
+  const n = nav.getBoundingClientRect();
+  const a = from.getBoundingClientRect();
+  const b = (to || from).getBoundingClientRect();
+  pill.style.transition = 'none';
+  pill.style.transform = `translateX(${a.left - n.left + (b.left - a.left) * p}px)`;
+  pill.style.width = `${a.width + (b.width - a.width) * p}px`;
+}
+
+function initTabSwipe() {
+  let s = null;
+  const end = () => document.documentElement.classList.remove('tab-swiping');
+  app.addEventListener('touchstart', (e) => {
+    s?.off();
+    s = null;
+    if (swipeNav || e.touches.length !== 1 || !phoneNav.matches || document.body.classList.contains('in-room')) return;
+    const links = [...document.querySelectorAll('#bottomnav a[href^="#/d/"]')];
+    const i = links.findIndex((a) => a.classList.contains('on'));
+    if (i < 0 || swipeBlocked(e.target)) return;
+    const t = e.touches[0];
+    if (t.clientX < 18 || t.clientX > innerWidth - 18) return;
+    s = { x0: t.clientX, y0: t.clientY, links, i, lock: null, d: 0, track: [] };
+    // Follow the touch on the element it started on. Fresh scores can redraw the page mid-swipe,
+    // and touches on a row that has been swapped out never reach #app or the document, but they
+    // do still reach the row itself.
+    const el = e.target;
+    const off = () => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', release); el.removeEventListener('touchcancel', release); };
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', release);
+    el.addEventListener('touchcancel', release);
+    s.off = off;
+  }, { passive: true });
+
+  function move(e) {
+    if (!s) return;
+    const t = e.touches[0];
+    const dx = t.clientX - s.x0, dy = t.clientY - s.y0;
+    if (!s.lock) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3) { s.off(); s = null; return; }   // a scroll, not a swipe
+      s.lock = 'x';
+      s.x0 = t.clientX - Math.sign(dx) * 2;   // start from here so the page doesn't jump 10px
+      document.documentElement.classList.add('tab-swiping');
+    }
+    e.preventDefault();
+    let d = t.clientX - s.x0;
+    const next = s.i + (d < 0 ? 1 : -1);
+    const edge = next < 0 || next >= s.links.length;
+    if (edge) d = d / (1 + Math.abs(d) / 60);   // nothing that way: give a little, then resist
+    s.d = d;
+    s.next = edge ? null : next;
+    s.track.push([e.timeStamp, t.clientX]);
+    if (s.track.length > 6) s.track.shift();
+    if (lessMotion.matches) return;
+    app.style.transform = `translate3d(${d}px,0,0)`;
+    dragNavPill(s.links[s.i], edge ? null : s.links[next], Math.min(1, Math.abs(d) / innerWidth));
+  }
+
+  function release(e) {
+    const g = s;
+    s = null;
+    g?.off();
+    if (!g?.lock) return;
+    const [t0, x0] = g.track[0] || [0, 0];
+    const [t1, x1] = g.track[g.track.length - 1] || [0, 0];
+    const v = t1 > t0 ? (x1 - x0) / (t1 - t0) : 0;   // px per ms, sign is direction
+    const far = Math.abs(g.d) > innerWidth * 0.33;
+    const flick = Math.abs(v) > 0.35 && Math.sign(v) === Math.sign(g.d);
+    if (e.type !== 'touchcancel' && g.next != null && (far || flick)) return swipeTo(g, v);
+    // Not far enough: settle back where it was.
+    moveNavPill(true);
+    if (lessMotion.matches || !g.d) { app.style.transform = ''; return end(); }
+    const back = app.animate([{ transform: `translate3d(${g.d}px,0,0)` }, { transform: 'translate3d(0,0,0)' }],
+      { duration: 260, easing: 'cubic-bezier(.25,.8,.3,1)' });
+    app.style.transform = '';
+    back.finished.catch(() => {}).then(end);
+  }
+
+  async function swipeTo(g, v) {
+    swipeNav = true;
+    const dir = g.d < 0 ? 1 : -1;   // 1: next tab, coming in from the right
+    const w = innerWidth;
+    const href = g.links[g.next].getAttribute('href');
+    try {
+      let out = null;
+      if (!lessMotion.matches) {
+        // Carry on at the speed of the flick, but never slower than a quick slide.
+        const left = w - Math.abs(g.d);
+        const ms = Math.max(110, Math.min(220, left / Math.max(Math.abs(v), 1.6)));
+        out = app.animate([{ transform: `translate3d(${g.d}px,0,0)` }, { transform: `translate3d(${-dir * w}px,0,0)` }],
+          { duration: ms, easing: 'cubic-bezier(.3,.5,.6,1)', fill: 'forwards' });
+        app.style.transform = '';
+        await out.finished.catch(() => {});
+      }
+      const before = app.firstElementChild;
+      history.pushState(null, '', href);
+      const done = route();
+      // A tab you've seen before draws straight away. One you haven't shows its skeleton first.
+      if (app.firstElementChild === before) {
+        await Promise.race([done, new Promise((ok) => {
+          const mo = new MutationObserver(() => { mo.disconnect(); ok(); });
+          mo.observe(app, { childList: true });
+          setTimeout(() => { mo.disconnect(); ok(); }, 1500);
+        })]).catch(() => {});
+      }
+      if (out) {
+        out.cancel();
+        await app.animate([{ transform: `translate3d(${dir * w}px,0,0)` }, { transform: 'translate3d(0,0,0)' }],
+          { duration: 300, easing: 'cubic-bezier(.2,.8,.25,1)' }).finished.catch(() => {});
+      }
+    } finally {
+      swipeNav = false;
+      end();
+    }
+  }
+}
+initTabSwipe();
+
 function hasCutTab(draft) {
   if (!draft) return true;
   if (draft.settings) return draft.settings.hasCut !== false;
@@ -600,7 +743,7 @@ function showView(draft, want) {
   const live = draft.status === 'setup' || draft.status === 'drafting';
   const view = want || (live ? 'draft' : 'leaderboard');
   const cameFromRoom = lastView === 'room';
-  if (view !== lastView) { app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap'); }
+  if (view !== lastView && !swipeNav) { app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap'); }
   lastView = view;
   setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
   clearTimers();
@@ -925,7 +1068,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.09.4';
+const APP_VERSION = '2026.12.09.5';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 

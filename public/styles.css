@@ -1859,3 +1859,13 @@ a.sc-row.is-major .sc-date span { color: inherit; opacity: .85; }
   a.sc-row { grid-template-columns: 40px 1fr auto; gap: 10px; padding: 9px 14px; }
   .sc-date { width: 40px; height: 42px; }
 }
+
+/* Swiping between tabs on a phone moves the whole page sideways. Clip it, so the page never
+   grows a sideways scroll while it's off the edge. */
+html.tab-swiping, html.tab-swiping body { overflow-x: clip; }
+/* Tell the browser sideways drags on the page are ours, so it keeps sending every touch instead
+   of treating the drag as a pan. Anything that scrolls sideways on its own (wide tables) is its
+   own scroll area and keeps its swipe. Not in the draft room, which has its own gestures. */
+@media (max-width: 860px) {
+  body:not(.in-room) #app { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
+}
