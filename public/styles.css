@@ -1876,3 +1876,5 @@ html.tab-swiping, html.tab-swiping body, html.tab-swiping #app { overflow-x: cli
    keeps its touches rather than scrolling the page under it. */
 .bottomnav { touch-action: none; }
 .bottomnav a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.bottomnav a, .bottomnav a * { -webkit-user-drag: none; }
+.scrub-dbg { position: fixed; left: 8px; right: 8px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 200; margin: 0; padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.82); color: #9f9; font: 11px/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; pointer-events: none; }

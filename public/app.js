@@ -525,6 +525,21 @@ function tapSlide(oldHtml, dir) {
 // Press and hold a tab, then slide along the bar: the highlight rides under the finger and the
 // page changes to whichever tab it's over, sliding in from that side. Letting go stays there.
 // A plain tap is untouched. More isn't part of it, as it opens a sheet rather than a page.
+// An on-screen log of what the tab bar hears, for checking press and slide on a phone. Tap
+// "App Version" in the More menu five times to turn it on or off.
+function scrubLog(msg) {
+  if (!store.get('scrubDebug')) return;
+  let box = $('#scrubDbg');
+  if (!box) {
+    box = document.createElement('pre');
+    box.id = 'scrubDbg';
+    box.className = 'scrub-dbg';
+    document.body.append(box);
+  }
+  const t = new Date();
+  box.textContent = [`${String(t.getSeconds()).padStart(2, '0')}.${String(t.getMilliseconds()).padStart(3, '0')} ${msg}`, ...box.textContent.split('\n')].slice(0, 14).join('\n');
+}
+
 function initTabScrub() {
   const nav = $('#bottomnav');
   const HOLD_MS = 260;
@@ -547,13 +562,15 @@ function initTabScrub() {
     const href = under(x)?.getAttribute('href');
     if (!href || href === s.last) return;
     s.last = href;
+    scrubLog(`open ${href.split('/').pop()}`);
     haptics.buzz?.('select');
     // The first change goes in the history, so Back returns to where you started; the rest of
     // the slide replaces it rather than leaving a trail of every tab you passed over.
     if (s.pushed) go(href, true); else { s.pushed = true; location.hash = href; }
   };
-  const stop = () => {
+  const stop = (why) => {
     if (!s) return;
+    scrubLog(`stop: ${why}`);
     clearTimeout(s.timer);
     const was = s.on;
     try { if (was && nav.hasPointerCapture(s.id)) nav.releasePointerCapture(s.id); } catch {}
@@ -565,39 +582,65 @@ function initTabScrub() {
   // touch stops reporting if the element it started on leaves the page, and the bar is redrawn
   // as tabs change; a captured pointer keeps reporting to the bar whatever happens inside it.
   nav.addEventListener('pointerdown', (e) => {
-    stop();
+    stop('new press');
     if (e.pointerType === 'mouse' || !e.isPrimary) return;
     const a = e.target.closest('a[href^="#/d/"]');
     if (!a) return;
     s = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, pushed: false, last: nav.querySelector('a.on')?.getAttribute('href') };
-    s.timer = setTimeout(() => {
-      if (!s) return;
-      s.on = true;
-      try { nav.setPointerCapture(s.id); } catch {}
-      nav.classList.add('scrub');
-      haptics.buzz?.('select');
-      placePill(s.x);
-      visit(s.x);   // holding a different tab opens it straight away
-    }, HOLD_MS);
+    scrubLog(`pointerdown ${e.pointerType} on ${e.target.className || e.target.tagName}`);
+    s.timer = setTimeout(() => start('hold'), HOLD_MS);
   });
+  // The slide starts on a hold, or straight away when the finger moves sideways along the bar.
+  const start = (why) => {
+    if (!s || s.on) return;
+    clearTimeout(s.timer);
+    s.on = true;
+    scrubLog(`${why}: sliding on`);
+    try { nav.setPointerCapture(s.id); } catch (err) { scrubLog(`capture failed: ${err.message}`); }
+    nav.classList.add('scrub');
+    haptics.buzz?.('select');
+    placePill(s.x);
+    visit(s.x);   // holding a different tab opens it straight away
+  };
   nav.addEventListener('pointermove', (e) => {
     if (!s || e.pointerId !== s.id) return;
     if (!s.on) {
-      // Moving before the hold is up is an ordinary touch, so let it be.
-      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) stop();
-      return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y;
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) start('drag');
+      else if (Math.hypot(dx, dy) > 12) { stop('moved off the bar'); return; }
+      if (!s.on) return;
     }
-    s.x = e.clientX;
-    placePill(e.clientX);
-    visit(e.clientX);
+    slideAt(e.clientX, 'pointer');
   });
-  const up = (e) => { if (s && e.pointerId === s.id) stop(); };
+  const slideAt = (x, via) => {
+    if (Math.abs(x - s.x) > 1) scrubLog(`move ${via} x=${Math.round(x)}`);
+    s.x = x;
+    placePill(x);
+    visit(x);
+  };
+  const up = (e) => { if (s && e.pointerId === s.id) stop(e.type); };
   nav.addEventListener('pointerup', up);
   nav.addEventListener('pointercancel', up);
-  nav.addEventListener('lostpointercapture', up);
+  // Taking the pointer for the bar fires this on the element that held it before (an iPhone
+  // holds every touch on the element it began on), and it bubbles up here. Only the bar's own
+  // loss ends the slide.
+  nav.addEventListener('lostpointercapture', (e) => { if (e.target === nav) up(e); });
+  // A second channel for the same finger: if the phone stops sending pointer events, touch
+  // events still move the slide along.
+  nav.addEventListener('touchmove', (e) => {
+    if (!s) return;
+    if (!s.on) {
+      const t = e.touches[0];
+      if (Math.abs(t.clientX - s.x) > 8 && Math.abs(t.clientX - s.x) > Math.abs(t.clientY - s.y)) start('drag (touch)');
+      else return;
+    }
+    if (e.cancelable) e.preventDefault();
+    slideAt(e.touches[0].clientX, 'touch');
+  }, { passive: false, capture: true });
+  nav.addEventListener('touchcancel', () => { if (s?.on) stop('touchcancel'); }, true);
   // The press that turned into a slide shouldn't also land as a tap on the tab it began on.
   let swallow = 0;
-  nav.addEventListener('touchend', (e) => { if (s?.on) { swallow = Date.now(); if (e.cancelable) e.preventDefault(); } }, { passive: false, capture: true });
+  nav.addEventListener('touchend', (e) => { if (s?.on) { swallow = Date.now(); if (e.cancelable) e.preventDefault(); stop('touchend'); } }, { passive: false, capture: true });
   nav.addEventListener('click', (e) => {
     if (Date.now() - swallow < 600 || nav.classList.contains('scrub')) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
@@ -819,8 +862,8 @@ function drawBottomNav(draft, active) {
   } else {
     nav.dataset.sig = sig;
     nav.innerHTML = '<span class="navpill" aria-hidden="true"></span>' + items.map(([k, href, label]) =>
-      `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
-      `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
+      `<a href="${href}" class="${k === active ? 'on' : ''}" draggable="false">${NAV_ICON[k]}${label}</a>`).join('') +
+      `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}" draggable="false">${NAV_ICON.more}More</a>`;
     moveNavPill();
   }
   // While a page is still loading the tab bar is built from a stub, which has no managers on it.
@@ -1260,7 +1303,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.10.2';
+const APP_VERSION = '2026.12.10.3';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -3132,6 +3175,18 @@ function showMore(draft) {
     <a draggable="false" class="srow" href="#/admin"><span class="ic">${SHEET_ICON.admin}</span>Admin<span class="chev">&rsaquo;</span></a>
     <p class="sheet-ver">App Version ${APP_VERSION}</p>`;
   openBottomSheet(m);
+  let verTaps = 0, verAt = 0;
+  $('.sheet-ver', m).onclick = () => {
+    verTaps = Date.now() - verAt < 1500 ? verTaps + 1 : 1;
+    verAt = Date.now();
+    if (verTaps < 5) return;
+    verTaps = 0;
+    const on = !store.get('scrubDebug');
+    store.set('scrubDebug', on);
+    if (!on) $('#scrubDbg')?.remove();
+    toast(on ? 'Tab bar log on' : 'Tab bar log off');
+    scrubLog(`log on, ${navigator.userAgent.match(/(iPhone|Android)[^;)]*/)?.[0] || 'desktop'}, width ${innerWidth}`);
+  };
   // A link inside a dialog needs the dialog closed first, or the page changes behind it.
   $$('a.srow, a.me-row', m).forEach((a) => (a.onclick = () => m.close()));
   if ($('#sheetLogin')) $('#sheetLogin').onclick = () => { m.close(); identify(draft).then(() => route()); };
