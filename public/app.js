@@ -87,7 +87,13 @@ function toast(msg, ms = 2600) {
   toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 async function guard(fn) {
-  try { return await fn(); } catch (e) { toast(e.message, 4000); }
+  const page = routeTicket;
+  try { return await fn(); } catch (e) {
+    // A page that finished loading after you had already moved on has nothing left to draw
+    // into. That's not worth an error on the page you're looking at now.
+    if (page !== routeTicket && e instanceof TypeError) { console.warn('Late draw skipped:', e); return; }
+    toast(e.message, 4000);
+  }
 }
 function confirmBox(title, text, okLabel = 'Confirm') {
   const m = $('#modal');
@@ -1303,7 +1309,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.10.3';
+const APP_VERSION = '2026.12.10.4';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -2775,6 +2781,7 @@ function renderLeaderboard(draft) {
       api('GET', `/draft/${draft.id}/scores${force ? '?refresh=1' : ''}`),
       draft.settings?.hasCut === false ? null : api('GET', `/draft/${draft.id}/cut`).catch(() => null),
     ]);
+    if (!$('#lb')) return;   // left the page while the scores were loading
     const state = lb.event?.state;
     const stateTxt = lb.final ? 'Final' : state === 'in' ? 'Live' : state === 'post' ? 'Round complete' : draft.picks.length ? 'Starts soon' : 'Not started';
     $('#lbMeta').innerHTML = `<span class="pill ${state === 'in' && !lb.final ? 'live' : ''}">${stateTxt}</span>
@@ -3271,6 +3278,7 @@ function renderCut(draft) {
   const draw = async (pre) => {
     if (!$('#cutBody')) return;
     const c = pre || await api('GET', `/draft/${draft.id}/cut`);
+    if (!$('#cutBody')) return;   // left the page while the projection was loading
     const rule = c.rule || draft.settings.cut || { top: 65, ties: true };
     $('#cMeta').innerHTML = `<span class="pill ${c.final ? '' : 'live'}">${c.final ? 'Cut is final' : 'Projected'}</span>
       <span class="pill">Top ${rule.top}${rule.ties ? ' and ties' : ''}</span>
@@ -3459,7 +3467,9 @@ function renderField(draft) {
 
   const load = async (pre) => {
     if (!$('#fTable')) return;
-    data = pre || await api('GET', `/draft/${draft.id}/field`);
+    const got = pre || await api('GET', `/draft/${draft.id}/field`);
+    if (!$('#fTable')) return;   // left the page while the field was loading
+    data = got;
     const st = data.event?.state;
     $('#fMeta').innerHTML = `<span class="pill ${st === 'in' ? 'live' : ''}">${st === 'in' ? 'Live' : st === 'post' ? 'Round complete' : 'Not started'}</span>
       ${data.event?.par ? `<span class="pill">Par ${data.event.par}</span>` : ''}
@@ -4219,6 +4229,7 @@ async function renderUsage() {
   const draw = async () => {
     if (!$('#uBody')) return;
     const u = await api('GET', '/admin/usage');
+    if (!$('#uBody')) return;
     if (!u.draft) { $('#uBody').outerHTML = '<div id="uBody" class="card pad muted">No tournaments yet.</div>'; return; }
     $('#uMeta').innerHTML = `<span class="pill">${esc(u.draft.name)}</span><span class="pill">${u.draft.picks} of ${u.draft.totalPicks} picks</span>`;
 
