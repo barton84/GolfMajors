@@ -421,25 +421,76 @@ function moveNavPill(animate = true) {
 addEventListener('resize', () => moveNavPill(false));
 
 // ---------- swipe between the bottom tabs (phones) ----------
-// Drag the page sideways and it follows your finger. Let go past a third of the screen, or with
-// a flick, and it slides off while the next tab slides in from the side you swiped toward. The
-// pill in the tab bar travels along with the drag. Anything that scrolls sideways on its own (wide
-// tables, chip rows), form fields and the draft room keep their swipes; so does the screen edge,
-// which Safari uses for Back. Less motion: the swipe still changes tab, with no slide.
+// Drag the page sideways and it follows your finger, with the next tab's page alongside it: the
+// last time you saw that tab, or a placeholder if you haven't opened it yet. Let go past 35% of
+// the screen, or with a flick, and the switch finishes; otherwise both spring back. The first and
+// last tabs stretch a little and settle. Tapping a tab slides the same way. The top bar, the tab
+// bar, floating buttons, sheets, form fields, the draft room and anything that scrolls sideways
+// on its own keep their touches, and so does the screen edge, which Safari uses for Back. Reduce
+// Motion switches tabs with no slide. The admin can turn swiping off for everyone.
 const phoneNav = matchMedia('(max-width: 860px)');
 const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
-let swipeNav = false;   // set while a swipe changes tab, so showView skips its own fade
+const SWIPE_COMMIT = 0.35;      // share of the screen width
+const SWIPE_FLICK = 0.35;       // px per ms
+let swipeNav = false;           // a swipe is changing tab: showView skips its fade and tap slide
+const swipeEnabled = () => index?.prefs?.swipeTabs !== false;
+const tabSnaps = new Map();     // `${draftId}/${view}` -> the HTML last drawn on that tab
+let shownTab = null;            // { id, view } of the bottom tab #app is showing, if any
+let leftTab = null;             // the one this navigation is leaving, until the new page is drawn
+
+function swipeViews(draft) {
+  return ['draft', 'leaderboard', ...(hasCutTab(draft) ? ['cut'] : []), 'field'];
+}
+// Keep a copy of the tab you're leaving, to show beside the page next time you swipe toward it.
+function saveTabSnap() {
+  if (!shownTab || app.querySelector('.sk-wrap')) return;
+  tabSnaps.set(`${shownTab.id}/${shownTab.view}`, app.innerHTML);
+}
 
 function swipeBlocked(target) {
+  if (document.querySelector('dialog[open]')) return true;
   for (let el = target; el && el !== app; el = el.parentElement) {
     if (el.matches('input, textarea, select, [contenteditable], [data-noswipe], .room')) return true;
-    if (el.scrollWidth > el.clientWidth + 1) {
-      const ox = getComputedStyle(el).overflowX;
-      if (ox === 'auto' || ox === 'scroll') return true;
-    }
+    const cs = getComputedStyle(el);
+    if (cs.position === 'fixed') return true;   // floating buttons and bars
+    if (el.scrollWidth > el.clientWidth + 1 && (cs.overflowX === 'auto' || cs.overflowX === 'scroll')) return true;
   }
   return false;
 }
+
+// A stand-in page, drawn where #app's content will sit once it's scrolled to the top.
+const TAB_TITLE = { draft: 'Draft', leaderboard: 'Standings', cut: 'Projected Cut', field: 'Field' };
+function tabGhost(html) {
+  const g = document.createElement('div');
+  g.className = 'wrap tab-ghost';
+  g.setAttribute('aria-hidden', 'true');
+  g.inert = true;
+  g.innerHTML = html;
+  g.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+  const r = app.getBoundingClientRect();
+  g.style.top = `${r.top + scrollY}px`;
+  g.style.left = `${r.left}px`;
+  g.style.width = `${r.width}px`;
+  document.body.append(g);
+  return g;
+}
+function neighbourGhost(draftId, view) {
+  return tabGhost(tabSnaps.get(`${draftId}/${view}`)
+    ?? `<div class="hero"><div><h1>${TAB_TITLE[view]}</h1></div></div>${skeleton(6)}`);
+}
+const slideX = (el, x) => { el.style.transform = `translate3d(${x}px,0,0)`; };
+function slideStart() {
+  document.documentElement.classList.add('tab-swiping');
+  app.style.willChange = 'transform';
+}
+function slideEnd(ghost) {
+  ghost?.remove();
+  app.style.transform = '';
+  app.style.willChange = '';
+  document.documentElement.classList.remove('tab-swiping');
+}
+const glide = (el, from, to, ms, easing = 'cubic-bezier(.2,.75,.25,1)') =>
+  el.animate([{ transform: `translate3d(${from}px,0,0)` }, { transform: `translate3d(${to}px,0,0)` }], { duration: ms, easing, fill: 'forwards' });
 
 // Move the tab bar pill part of the way from one tab to the next, in step with the finger.
 function dragNavPill(from, to, p) {
@@ -454,29 +505,52 @@ function dragNavPill(from, to, p) {
   pill.style.width = `${a.width + (b.width - a.width) * p}px`;
 }
 
+// A tap on a bottom tab: the old page goes off one side while the new one comes in from the other.
+// Called by showView after the new page is drawn, with the old page's HTML.
+function tapSlide(oldHtml, dir) {
+  if (!oldHtml || !shownTab || lessMotion.matches || !phoneNav.matches) return;
+  const w = innerWidth;
+  const ghost = tabGhost(oldHtml);
+  slideStart();
+  slideX(ghost, 0);
+  const a = glide(ghost, 0, -dir * w, 320);
+  glide(app, dir * w, 0, 320).finished.catch(() => {}).then(() => { a.cancel(); app.getAnimations().forEach((x) => x.cancel()); slideEnd(ghost); });
+}
+
 function initTabSwipe() {
   let s = null;
-  const end = () => document.documentElement.classList.remove('tab-swiping');
+  let frame = 0;
+
   app.addEventListener('touchstart', (e) => {
     s?.off();
     s = null;
-    if (swipeNav || e.touches.length !== 1 || !phoneNav.matches || document.body.classList.contains('in-room')) return;
+    if (swipeNav || e.touches.length !== 1 || !phoneNav.matches || !swipeEnabled() || document.body.classList.contains('in-room') || !shownTab) return;
     const links = [...document.querySelectorAll('#bottomnav a[href^="#/d/"]')];
     const i = links.findIndex((a) => a.classList.contains('on'));
     if (i < 0 || swipeBlocked(e.target)) return;
     const t = e.touches[0];
     if (t.clientX < 18 || t.clientX > innerWidth - 18) return;
-    s = { x0: t.clientX, y0: t.clientY, links, i, lock: null, d: 0, track: [] };
+    const views = links.map((a) => a.getAttribute('href').split('/').pop());
+    s = { x0: t.clientX, y0: t.clientY, links, i, views, draftId: shownTab.id, lock: null, d: 0, track: [], ghost: null, gi: null };
     // Follow the touch on the element it started on. Fresh scores can redraw the page mid-swipe,
     // and touches on a row that has been swapped out never reach #app or the document, but they
     // do still reach the row itself.
     const el = e.target;
-    const off = () => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', release); el.removeEventListener('touchcancel', release); };
+    s.off = () => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', release); el.removeEventListener('touchcancel', release); };
     el.addEventListener('touchmove', move, { passive: false });
     el.addEventListener('touchend', release);
     el.addEventListener('touchcancel', release);
-    s.off = off;
   }, { passive: true });
+
+  // Drawn once per frame, however many touches arrive in it.
+  function paint() {
+    frame = 0;
+    if (!s?.lock || lessMotion.matches) return;
+    const w = innerWidth;
+    slideX(app, s.d);
+    if (s.ghost) slideX(s.ghost, s.d + (s.d < 0 ? w : -w));
+    dragNavPill(s.links[s.i], s.next == null ? null : s.links[s.next], Math.min(1, Math.abs(s.d) / w));
+  }
 
   function move(e) {
     if (!s) return;
@@ -487,20 +561,24 @@ function initTabSwipe() {
       if (Math.abs(dx) < Math.abs(dy) * 1.3) { s.off(); s = null; return; }   // a scroll, not a swipe
       s.lock = 'x';
       s.x0 = t.clientX - Math.sign(dx) * 2;   // start from here so the page doesn't jump 10px
-      document.documentElement.classList.add('tab-swiping');
+      slideStart();
     }
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();      // no scrolling up and down while it's sideways
     let d = t.clientX - s.x0;
     const next = s.i + (d < 0 ? 1 : -1);
     const edge = next < 0 || next >= s.links.length;
     if (edge) d = d / (1 + Math.abs(d) / 60);   // nothing that way: give a little, then resist
     s.d = d;
     s.next = edge ? null : next;
+    // The neighbouring page for whichever way the finger is going now.
+    if (!lessMotion.matches && s.gi !== s.next) {
+      s.ghost?.remove();
+      s.ghost = s.next == null ? null : neighbourGhost(s.draftId, s.views[s.next]);
+      s.gi = s.next;
+    }
     s.track.push([e.timeStamp, t.clientX]);
     if (s.track.length > 6) s.track.shift();
-    if (lessMotion.matches) return;
-    app.style.transform = `translate3d(${d}px,0,0)`;
-    dragNavPill(s.links[s.i], edge ? null : s.links[next], Math.min(1, Math.abs(d) / innerWidth));
+    if (!frame) frame = requestAnimationFrame(paint);
   }
 
   function release(e) {
@@ -508,19 +586,21 @@ function initTabSwipe() {
     s = null;
     g?.off();
     if (!g?.lock) return;
+    cancelAnimationFrame(frame);
+    frame = 0;
     const [t0, x0] = g.track[0] || [0, 0];
     const [t1, x1] = g.track[g.track.length - 1] || [0, 0];
     const v = t1 > t0 ? (x1 - x0) / (t1 - t0) : 0;   // px per ms, sign is direction
-    const far = Math.abs(g.d) > innerWidth * 0.33;
-    const flick = Math.abs(v) > 0.35 && Math.sign(v) === Math.sign(g.d);
+    const far = Math.abs(g.d) > innerWidth * SWIPE_COMMIT;
+    const flick = Math.abs(v) > SWIPE_FLICK && Math.sign(v) === Math.sign(g.d);
     if (e.type !== 'touchcancel' && g.next != null && (far || flick)) return swipeTo(g, v);
-    // Not far enough: settle back where it was.
+    // Not far enough, or the end of the row: settle back where it was.
     moveNavPill(true);
-    if (lessMotion.matches || !g.d) { app.style.transform = ''; return end(); }
-    const back = app.animate([{ transform: `translate3d(${g.d}px,0,0)` }, { transform: 'translate3d(0,0,0)' }],
-      { duration: 260, easing: 'cubic-bezier(.25,.8,.3,1)' });
+    if (lessMotion.matches || !g.d) return slideEnd(g.ghost);
+    const w = innerWidth;
+    if (g.ghost) glide(g.ghost, g.d + (g.d < 0 ? w : -w), g.d < 0 ? w : -w, 280);
     app.style.transform = '';
-    back.finished.catch(() => {}).then(end);
+    glide(app, g.d, 0, 280).finished.catch(() => {}).then(() => { app.getAnimations().forEach((x) => x.cancel()); slideEnd(g.ghost); });
   }
 
   async function swipeTo(g, v) {
@@ -529,35 +609,32 @@ function initTabSwipe() {
     const w = innerWidth;
     const href = g.links[g.next].getAttribute('href');
     try {
-      let out = null;
       if (!lessMotion.matches) {
-        // Carry on at the speed of the flick, but never slower than a quick slide.
+        // Carry on at the speed of the flick, easing out, never slower than a short slide.
         const left = w - Math.abs(g.d);
-        const ms = Math.max(110, Math.min(220, left / Math.max(Math.abs(v), 1.6)));
-        out = app.animate([{ transform: `translate3d(${g.d}px,0,0)` }, { transform: `translate3d(${-dir * w}px,0,0)` }],
-          { duration: ms, easing: 'cubic-bezier(.3,.5,.6,1)', fill: 'forwards' });
+        const ms = Math.round(Math.max(140, Math.min(300, (left / Math.max(Math.abs(v), 1)) * 1.6)));
         app.style.transform = '';
-        await out.finished.catch(() => {});
+        g.ghost.style.transform = '';
+        glide(g.ghost, g.d + dir * w, 0, ms);
+        await glide(app, g.d, -dir * w, ms).finished.catch(() => {});
       }
       const before = app.firstElementChild;
       history.pushState(null, '', href);
       const done = route();
-      // A tab you've seen before draws straight away. One you haven't shows its skeleton first.
+      // A tab you've seen before draws straight away. One you haven't shows its skeleton first,
+      // and until then the placeholder stays where it is.
       if (app.firstElementChild === before) {
         await Promise.race([done, new Promise((ok) => {
           const mo = new MutationObserver(() => { mo.disconnect(); ok(); });
           mo.observe(app, { childList: true });
-          setTimeout(() => { mo.disconnect(); ok(); }, 1500);
+          setTimeout(() => { mo.disconnect(); ok(); }, 2000);
         })]).catch(() => {});
       }
-      if (out) {
-        out.cancel();
-        await app.animate([{ transform: `translate3d(${dir * w}px,0,0)` }, { transform: 'translate3d(0,0,0)' }],
-          { duration: 300, easing: 'cubic-bezier(.2,.8,.25,1)' }).finished.catch(() => {});
-      }
+      // The real page takes the stand-in's place in the same frame.
+      app.getAnimations().forEach((x) => x.cancel());
     } finally {
       swipeNav = false;
-      end();
+      slideEnd(g.ghost);
     }
   }
 }
@@ -663,6 +740,9 @@ async function route() {
   const ticket = ++routeTicket;
   const stale = () => ticket !== routeTicket;
   clearTimers();
+  saveTabSnap();
+  leftTab = shownTab;
+  shownTab = null;
   const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   // The draft room is a page of its own: no top bar, no tab bar, nothing but the draft.
   document.body.classList.toggle('in-room', parts[0] === 'd' && parts[2] === 'room');
@@ -743,8 +823,19 @@ function showView(draft, want) {
   const live = draft.status === 'setup' || draft.status === 'drafting';
   const view = want || (live ? 'draft' : 'leaderboard');
   const cameFromRoom = lastView === 'room';
-  if (view !== lastView && !swipeNav) { app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap'); }
+  // Moving between two bottom tabs of the same tournament slides, in the bar's order. Anything
+  // else, or a swipe that has already slid the page in, keeps the short fade.
+  const order = swipeViews(draft);
+  const was = leftTab;
+  leftTab = null;
+  const from = was && was.id === draft.id && was.view !== view ? order.indexOf(was.view) : -1;
+  const to = order.indexOf(view);
+  const slideDir = !swipeNav && from >= 0 && to >= 0 && swipeEnabled() ? Math.sign(to - from) : 0;
+  const oldHtml = slideDir ? tabSnaps.get(`${was.id}/${was.view}`) : null;
+  if (view !== lastView && !swipeNav && !slideDir) { app.classList.remove('swap'); void app.offsetWidth; app.classList.add('swap'); }
   lastView = view;
+  shownTab = to >= 0 ? { id: draft.id, view } : null;
+  if (slideDir) queueMicrotask(() => tapSlide(oldHtml, slideDir));
   setTabs(draft, view === 'sidebet' ? 'leaderboard' : view);
   clearTimers();
   if (view === 'room') return renderDraftRoom(draft);
@@ -753,10 +844,11 @@ function showView(draft, want) {
     // puts you next time, until you leave the room. Backing out with the phone's own gesture
     // counts as leaving, otherwise back would put you straight back in.
     if (cameFromRoom) store.del(`inroom:${draft.id}`);
-    else if (live && store.get(`inroom:${draft.id}`)) return go(`#/d/${draft.id}/room`, true);
+    else if (live && store.get(`inroom:${draft.id}`)) { shownTab = null; return go(`#/d/${draft.id}/room`, true); }
     return renderLobby(draft);
   }
   if (view === 'leaderboard') return renderLeaderboard(draft);
+  if (view === 'cut' && draft.settings?.hasCut === false) shownTab = null;
   if (view === 'cut') return draft.settings?.hasCut === false ? go(`#/d/${draft.id}/leaderboard`, true) : renderCut(draft);
   if (view === 'field') return renderField(draft);
   if (view === 'sidebet') return go(`#/d/${draft.id}/leaderboard`, true);
@@ -1068,7 +1160,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.09.5';
+const APP_VERSION = '2026.12.10';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
@@ -4069,6 +4161,9 @@ async function renderAdminHome() {
         <div class="row" style="justify-content:space-between;gap:10px"><h2 style="margin:0">Managers and PINs</h2><button class="btn sm primary" id="addPerson">Add someone</button></div>
         <p class="tiny muted" style="margin:4px 0 0">Everyone who has ever played, kept from one tournament to the next. A PIN and a photo belong to the person and work in every tournament. Too many wrong tries locks them out until you unlock them here.</p></div>
         <div id="peopleBody" class="loading" style="padding:24px 0">Loading...</div></section>
+      <section class="card pad stack" id="prefsCard"><h2 style="margin:0">App settings</h2>
+        <label class="switchrow"><span><span class="st">Swipe between tabs</span><span class="sd">On phones, swipe left or right to move between Draft, Standings, Cut and Field. Turning it off turns it off for everyone.</span></span>
+          <input type="checkbox" role="switch" id="swipePref" ${swipeEnabled() ? 'checked' : ''} /></label></section>
       <section class="card pad stack" id="backupCard"><h2 style="margin:0">Backup</h2><div id="backupBody" class="muted small">Loading...</div></section>
       <section class="card pad stack" id="histCard"><h2 style="margin:0">Tournament history</h2>
         <p class="tiny muted" style="margin:0">The tournaments from the old spreadsheets, 2022 onwards. Importing one builds a full record: the draft board, every pick, every golfer's rounds and the final standings. They open from Past Winners and stay out of the picker at the top.</p>
@@ -4076,6 +4171,14 @@ async function renderAdminHome() {
     </div>`;
   $('#logout').onclick = () => { store.del('adminToken'); route(); };
   $('#addPerson').onclick = () => addPersonBox();
+  $('#swipePref').onchange = (e) => guard(async () => {
+    const on = e.target.checked;
+    try {
+      const r = await api('POST', '/admin/prefs', { swipeTabs: on });
+      index.prefs = r.prefs;
+      toast(on ? 'Swiping between tabs is on' : 'Swiping between tabs is off for everyone');
+    } catch (err) { e.target.checked = !on; throw err; }
+  });
   $$('[data-current]').forEach((b) => (b.onclick = () => guard(async () => { await api('POST', '/admin/current', { id: b.dataset.current }); renderAdminHome(); })));
   drawPeople().catch((e) => { $('#peopleBody').outerHTML = `<div class="pad notice bad">${esc(e.message)}</div>`; });
   drawBackup().catch((e) => { $('#backupBody').innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; });

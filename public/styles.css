@@ -1862,10 +1862,13 @@ a.sc-row.is-major .sc-date span { color: inherit; opacity: .85; }
 
 /* Swiping between tabs on a phone moves the whole page sideways. Clip it, so the page never
    grows a sideways scroll while it's off the edge. */
-html.tab-swiping, html.tab-swiping body { overflow-x: clip; }
+html.tab-swiping, html.tab-swiping body, html.tab-swiping #app { overflow-x: clip; }
 /* Tell the browser sideways drags on the page are ours, so it keeps sending every touch instead
    of treating the drag as a pan. Anything that scrolls sideways on its own (wide tables) is its
    own scroll area and keeps its swipe. Not in the draft room, which has its own gestures. */
 @media (max-width: 860px) {
   body:not(.in-room) #app { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 }
+/* The neighbouring tab's page during a swipe or a tab tap: a copy of what it last showed, laid
+   where the real page will sit, moved with transforms only. */
+.tab-ghost { position: fixed; bottom: 0; z-index: 5; margin: 0; max-width: none; overflow: hidden; pointer-events: none; will-change: transform; background: var(--bg); }
