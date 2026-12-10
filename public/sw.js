@@ -11,7 +11,7 @@
 
 // Matches APP_VERSION in app.js. Changing it on a deploy is what makes the app offer the
 // update, so it moves every time the shell does.
-const CACHE_VERSION = '2026.12.10.1';
+const CACHE_VERSION = '2026.12.10.2';
 const SHELL = `shell-${CACHE_VERSION}`;
 const DATA = `data-${CACHE_VERSION}`;
 const SHELL_FILES = ['/', '/index.html', '/app.js', '/crop.mjs', '/styles.css', '/manifest.webmanifest', '/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];

@@ -543,60 +543,64 @@ function initTabScrub() {
     pill.style.transform = `translateX(${left}px)`;
   };
   const under = (x) => tabs().find((a) => { const r = a.getBoundingClientRect(); return x >= r.left && x < r.right; });
+  const visit = (x) => {
+    const href = under(x)?.getAttribute('href');
+    if (!href || href === s.last) return;
+    s.last = href;
+    haptics.buzz?.('select');
+    // The first change goes in the history, so Back returns to where you started; the rest of
+    // the slide replaces it rather than leaving a trail of every tab you passed over.
+    if (s.pushed) go(href, true); else { s.pushed = true; location.hash = href; }
+  };
   const stop = () => {
     if (!s) return;
     clearTimeout(s.timer);
-    s.off();
     const was = s.on;
+    try { if (was && nav.hasPointerCapture(s.id)) nav.releasePointerCapture(s.id); } catch {}
     s = null;
     nav.classList.remove('scrub');
     if (was) moveNavPill(true);
   };
-  nav.addEventListener('touchstart', (e) => {
+  // Pointer events, with the pointer captured by the bar once the hold kicks in. On an iPhone a
+  // touch stops reporting if the element it started on leaves the page, and the bar is redrawn
+  // as tabs change; a captured pointer keeps reporting to the bar whatever happens inside it.
+  nav.addEventListener('pointerdown', (e) => {
     stop();
+    if (e.pointerType === 'mouse' || !e.isPrimary) return;
     const a = e.target.closest('a[href^="#/d/"]');
-    if (!a || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const el = e.target;
-    s = { x: t.clientX, y: t.clientY, on: false, pushed: false, last: nav.querySelector('a.on')?.getAttribute('href') };
-    const visit = (x) => {
-      const href = under(x)?.getAttribute('href');
-      if (!href || href === s.last) return;
-      s.last = href;
-      haptics.buzz?.('select');
-      // The first change goes in the history, so Back returns to where you started; the rest of
-      // the slide replaces it rather than leaving a trail of every tab you passed over.
-      if (s.pushed) go(href, true); else { s.pushed = true; location.hash = href; }
-    };
-    const move = (ev) => {
-      const p = ev.touches[0];
-      if (!s.on) {
-        // Moving before the hold is up is an ordinary touch, so let it be.
-        if (Math.hypot(p.clientX - s.x, p.clientY - s.y) > 8) stop();
-        return;
-      }
-      if (ev.cancelable) ev.preventDefault();
-      s.x = p.clientX;
-      placePill(p.clientX);
-      visit(p.clientX);
-    };
-    const end = (ev) => {
-      if (s?.on && ev.cancelable) ev.preventDefault();   // no click on the tab the press began on
-      stop();
-    };
-    s.off = () => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end); };
-    el.addEventListener('touchmove', move, { passive: false });
-    el.addEventListener('touchend', end);
-    el.addEventListener('touchcancel', end);
+    if (!a) return;
+    s = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false, pushed: false, last: nav.querySelector('a.on')?.getAttribute('href') };
     s.timer = setTimeout(() => {
       if (!s) return;
       s.on = true;
+      try { nav.setPointerCapture(s.id); } catch {}
       nav.classList.add('scrub');
       haptics.buzz?.('select');
       placePill(s.x);
       visit(s.x);   // holding a different tab opens it straight away
     }, HOLD_MS);
-  }, { passive: true });
+  });
+  nav.addEventListener('pointermove', (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    if (!s.on) {
+      // Moving before the hold is up is an ordinary touch, so let it be.
+      if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 8) stop();
+      return;
+    }
+    s.x = e.clientX;
+    placePill(e.clientX);
+    visit(e.clientX);
+  });
+  const up = (e) => { if (s && e.pointerId === s.id) stop(); };
+  nav.addEventListener('pointerup', up);
+  nav.addEventListener('pointercancel', up);
+  nav.addEventListener('lostpointercapture', up);
+  // The press that turned into a slide shouldn't also land as a tap on the tab it began on.
+  let swallow = 0;
+  nav.addEventListener('touchend', (e) => { if (s?.on) { swallow = Date.now(); if (e.cancelable) e.preventDefault(); } }, { passive: false, capture: true });
+  nav.addEventListener('click', (e) => {
+    if (Date.now() - swallow < 600 || nav.classList.contains('scrub')) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   // A long press on a link would otherwise bring up the phone's link menu.
   nav.addEventListener('contextmenu', (e) => e.preventDefault());
 }
@@ -794,7 +798,7 @@ function setTabs(draft, active) {
 
 function drawBottomNav(draft, active) {
   const nav = $('#bottomnav');
-  if (!draft) { nav.innerHTML = ''; return; }
+  if (!draft) { nav.innerHTML = ''; nav.dataset.sig = ''; return; }
   const base = `#/d/${draft.id}`;
   const items = [
     ['draft', `${base}/draft`, 'Draft'],
@@ -804,10 +808,21 @@ function drawBottomNav(draft, active) {
   ];
   // One pill slides between the tabs rather than each tab painting its own background, so the
   // selection travels with the tap instead of blinking from one place to another.
-  nav.innerHTML = '<span class="navpill" aria-hidden="true"></span>' + items.map(([k, href, label]) =>
-    `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
-    `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
-  moveNavPill();
+  // Same tabs as last time: just move the selection. Rebuilding the bar would swap out the
+  // element under a finger that's sliding along it, and an iPhone then loses track of the touch.
+  const sig = items.map(([, href]) => href).join('|');
+  const tabsNow = [...nav.querySelectorAll('a[href^="#/d/"]')];
+  if (nav.dataset.sig === sig && tabsNow.length === items.length && $('#moreTab', nav)) {
+    tabsNow.forEach((a, i) => a.classList.toggle('on', items[i][0] === active));
+    $('#moreTab', nav).classList.toggle('on', MORE_VIEWS.includes(active));
+    if (!nav.classList.contains('scrub')) moveNavPill();
+  } else {
+    nav.dataset.sig = sig;
+    nav.innerHTML = '<span class="navpill" aria-hidden="true"></span>' + items.map(([k, href, label]) =>
+      `<a href="${href}" class="${k === active ? 'on' : ''}">${NAV_ICON[k]}${label}</a>`).join('') +
+      `<a href="#" id="moreTab" class="${MORE_VIEWS.includes(active) ? 'on' : ''}">${NAV_ICON.more}More</a>`;
+    moveNavPill();
+  }
   // While a page is still loading the tab bar is built from a stub, which has no managers on it.
   // Use the last fully loaded tournament in that case, and ignore the tap if there isn't one.
   $('#moreTab').onclick = (e) => {
@@ -1245,7 +1260,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.10.1';
+const APP_VERSION = '2026.12.10.2';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 
