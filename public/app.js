@@ -507,15 +507,100 @@ function dragNavPill(from, to, p) {
 
 // A tap on a bottom tab: the old page goes off one side while the new one comes in from the other.
 // Called by showView after the new page is drawn, with the old page's HTML.
+let slideRun = null;   // the tap slide in flight, ended at once if another tab comes in on top
 function tapSlide(oldHtml, dir) {
+  slideRun?.();
   if (!oldHtml || !shownTab || lessMotion.matches || !phoneNav.matches) return;
   const w = innerWidth;
   const ghost = tabGhost(oldHtml);
   slideStart();
   slideX(ghost, 0);
   const a = glide(ghost, 0, -dir * w, 320);
-  glide(app, dir * w, 0, 320).finished.catch(() => {}).then(() => { a.cancel(); app.getAnimations().forEach((x) => x.cancel()); slideEnd(ghost); });
+  const b = glide(app, dir * w, 0, 320);
+  const finish = () => { if (slideRun !== finish) return; slideRun = null; a.cancel(); b.cancel(); slideEnd(ghost); };
+  slideRun = finish;
+  b.finished.catch(() => {}).then(finish);
 }
+
+// Press and hold a tab, then slide along the bar: the highlight rides under the finger and the
+// page changes to whichever tab it's over, sliding in from that side. Letting go stays there.
+// A plain tap is untouched. More isn't part of it, as it opens a sheet rather than a page.
+function initTabScrub() {
+  const nav = $('#bottomnav');
+  const HOLD_MS = 260;
+  let s = null;
+  const tabs = () => [...nav.querySelectorAll('a[href^="#/d/"]')];
+  const placePill = (x) => {
+    const pill = $('.navpill', nav);
+    const list = tabs();
+    if (!pill || !list.length) return;
+    const n = nav.getBoundingClientRect();
+    const first = list[0].getBoundingClientRect(), last = list[list.length - 1].getBoundingClientRect();
+    const w = first.width;
+    const left = Math.max(first.left, Math.min(last.right - w, x - w / 2)) - n.left;
+    pill.style.transition = 'none';
+    pill.style.width = `${w}px`;
+    pill.style.transform = `translateX(${left}px)`;
+  };
+  const under = (x) => tabs().find((a) => { const r = a.getBoundingClientRect(); return x >= r.left && x < r.right; });
+  const stop = () => {
+    if (!s) return;
+    clearTimeout(s.timer);
+    s.off();
+    const was = s.on;
+    s = null;
+    nav.classList.remove('scrub');
+    if (was) moveNavPill(true);
+  };
+  nav.addEventListener('touchstart', (e) => {
+    stop();
+    const a = e.target.closest('a[href^="#/d/"]');
+    if (!a || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const el = e.target;
+    s = { x: t.clientX, y: t.clientY, on: false, pushed: false, last: nav.querySelector('a.on')?.getAttribute('href') };
+    const visit = (x) => {
+      const href = under(x)?.getAttribute('href');
+      if (!href || href === s.last) return;
+      s.last = href;
+      haptics.buzz?.('select');
+      // The first change goes in the history, so Back returns to where you started; the rest of
+      // the slide replaces it rather than leaving a trail of every tab you passed over.
+      if (s.pushed) go(href, true); else { s.pushed = true; location.hash = href; }
+    };
+    const move = (ev) => {
+      const p = ev.touches[0];
+      if (!s.on) {
+        // Moving before the hold is up is an ordinary touch, so let it be.
+        if (Math.hypot(p.clientX - s.x, p.clientY - s.y) > 8) stop();
+        return;
+      }
+      if (ev.cancelable) ev.preventDefault();
+      s.x = p.clientX;
+      placePill(p.clientX);
+      visit(p.clientX);
+    };
+    const end = (ev) => {
+      if (s?.on && ev.cancelable) ev.preventDefault();   // no click on the tab the press began on
+      stop();
+    };
+    s.off = () => { el.removeEventListener('touchmove', move); el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end); };
+    el.addEventListener('touchmove', move, { passive: false });
+    el.addEventListener('touchend', end);
+    el.addEventListener('touchcancel', end);
+    s.timer = setTimeout(() => {
+      if (!s) return;
+      s.on = true;
+      nav.classList.add('scrub');
+      haptics.buzz?.('select');
+      placePill(s.x);
+      visit(s.x);   // holding a different tab opens it straight away
+    }, HOLD_MS);
+  }, { passive: true });
+  // A long press on a link would otherwise bring up the phone's link menu.
+  nav.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+initTabScrub();
 
 function initTabSwipe() {
   let s = null;
@@ -1160,7 +1245,7 @@ const mgrName = (draft, id) => draft.managers.find((m) => m.id === id)?.name || 
 
 // Shown at the foot of the More menu, and the string the service worker versions its cache
 // with, so uploading a new one is what tells everyone a new version is ready.
-const APP_VERSION = '2026.12.10';
+const APP_VERSION = '2026.12.10.1';
 
 const SEARCH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>';
 

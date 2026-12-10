@@ -1872,3 +1872,7 @@ html.tab-swiping, html.tab-swiping body, html.tab-swiping #app { overflow-x: cli
 /* The neighbouring tab's page during a swipe or a tab tap: a copy of what it last showed, laid
    where the real page will sit, moved with transforms only. */
 .tab-ghost { position: fixed; bottom: 0; z-index: 5; margin: 0; max-width: none; overflow: hidden; pointer-events: none; will-change: transform; background: var(--bg); }
+/* Press and slide along the tab bar. No link menu or text selection on a long press, and the bar
+   keeps its touches rather than scrolling the page under it. */
+.bottomnav { touch-action: none; }
+.bottomnav a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
